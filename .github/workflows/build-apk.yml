@@ -19,6 +19,18 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Verify project files
+        id: check_files
+        run: |
+          echo "Checking required files..."
+          for f in gradlew gradle/wrapper/gradle-wrapper.jar settings.gradle.kts build.gradle.kts app/build.gradle.kts app/google-services.json .env.example debug.keystore.base64; do
+            if [ -e "$f" ]; then
+              echo "OK: $f"
+            else
+              echo "MISSING: $f"
+            fi
+          done
+
       - name: Install Android API 37.0 SDK & Licenses
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -30,10 +42,8 @@ jobs:
           if [ -x "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
             "$SDKMANAGER" --install "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || \
-            "$SDKMANAGER" --channel=1 --install "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || true
-          fi
-          if [ -d "$SDK_DIR/platforms/android-37.0" ] && [ ! -e "$SDK_DIR/platforms/android-37" ]; then
-            ln -s "$SDK_DIR/platforms/android-37.0" "$SDK_DIR/platforms/android-37"
+            "$SDKMANAGER" --channel=1 --install "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || \
+            "$SDKMANAGER" --channel=2 --install "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || true
           fi
           ls -la "$SDK_DIR/platforms" "$SDK_DIR/build-tools" || true
 
@@ -65,10 +75,10 @@ jobs:
             unzip -q /tmp/gradle.zip -d /tmp
             GRADLE_CMD="/tmp/gradle-9.3.1/bin/gradle"
           fi
-          $GRADLE_CMD assembleDebug --no-daemon --no-configuration-cache --stacktrace 2>&1 | tee /tmp/build.log || {
-            echo "### Build Failed — Last 40 Lines" >> "$GITHUB_STEP_SUMMARY"
+          $GRADLE_CMD assembleDebug --no-daemon --no-configuration-cache 2>&1 | tee /tmp/build.log || {
+            echo "### Build Error (Exact Reason)" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
-            tail -n 40 /tmp/build.log >> "$GITHUB_STEP_SUMMARY"
+            grep -nE "FAILURE:|What went wrong:|Caused by:|ERROR:|Could not |Failed to |Exception:|> |e: " /tmp/build.log | head -n 50 >> "$GITHUB_STEP_SUMMARY" || tail -n 50 /tmp/build.log >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }
