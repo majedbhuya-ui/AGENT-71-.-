@@ -1,0 +1,6 @@
+{
+  "name": "AGENT 71",
+  "description": "Top-down 2D Battle Royale mobile game inspired by Bangladesh delta islands, featuring a 50-participant island arena, bilingual BN/EN UI, progression, shop, missions, and cloud leaderboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private authenticated player account, progression, skins, missions, and stats. Owner-only (or verified admin majedbhuya@gmail.com).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "level": { "type": "integer" },
+        "xp": { "type": "integer" },
+        "coins": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "totalDamage": { "type": "integer" },
+        "selectedSkin": { "type": "string" },
+        "selectedWeaponSkin": { "type": "string" },
+        "unlockedSkins": { "type": "array" },
+        "unlockedWeaponSkins": { "type": "array" },
+        "preferredMode": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
+        "claimedMissions": { "type": "array" },
+        "dailyDateKey": { "type": "string" },
+        "dailyKills": { "type": "integer" },
+        "dailyMatches": { "type": "integer" },
+        "dailyDamage": { "type": "integer" },
+        "dailyWins": { "type": "integer" },
+        "dailyTopTen": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "displayName", "email", "level", "xp", "coins", "wins", "kills",
+        "matchesPlayed", "totalDamage", "selectedSkin", "selectedWeaponSkin",
+        "unlockedSkins", "unlockedWeaponSkins", "preferredMode", "claimedMissions",
+        "dailyDateKey", "dailyKills", "dailyMatches", "dailyDamage", "dailyWins",
+        "dailyTopTen", "createdAt", "updatedAt"
+      ]
+    },
+    "MatchHistoryRecord": {
+      "title": "Match History Record",
+      "description": "Immutable completed match summary under /users/{userId}/match_history.",
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
+        "rank": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "damage": { "type": "integer" },
+        "survivalSeconds": { "type": "integer" },
+        "coinsEarned": { "type": "integer" },
+        "xpEarned": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mode", "rank", "kills", "damage", "survivalSeconds", "coinsEarned", "xpEarned", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "Leaderboard Entry",
+      "description": "Non-PII cloud leaderboard projection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "level": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "selectedSkin": { "type": "string" },
+        "isPublicLeaderboard": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "level", "wins", "kills", "matchesPlayed", "selectedSkin", "isPublicLeaderboard", "createdAt", "updatedAt"]
+    },
+    "MatchRoom": {
+      "title": "Online Match Room",
+      "description": "Real-time multiplayer or private friend room coordinated via Firestore snapshots.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "description": "6-character alphanumeric room code matching doc ID." },
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "mode": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
+        "privateRoom": { "type": "boolean" },
+        "fillBots": { "type": "boolean" },
+        "maxPlayers": { "type": "integer" },
+        "playerCount": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "status": { "type": "string", "enum": ["WAITING", "STARTING", "PLAYING", "FINISHED"] },
+        "mapSeed": { "type": "integer" },
+        "winnerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomCode", "hostId", "hostName", "mode", "privateRoom", "fillBots",
+        "maxPlayers", "playerCount", "memberUids", "status", "mapSeed",
+        "winnerUid", "createdAt", "updatedAt"
+      ]
+    },
+    "RoomPlayerState": {
+      "title": "Room Player Live State",
+      "description": "Per-player synced position, aim, health, armor, weapon, kills, and ready status inside a match room.",
+      "type": "object",
+      "properties": {
+        "playerId": { "type": "string" },
+        "roomId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "skinId": { "type": "string" },
+        "weaponSkinId": { "type": "string" },
+        "teamId": { "type": "integer" },
+        "ready": { "type": "boolean" },
+        "alive": { "type": "boolean" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "aimAngle": { "type": "number" },
+        "health": { "type": "number" },
+        "armor": { "type": "number" },
+        "weaponCode": { "type": "string" },
+        "kills": { "type": "integer" },
+        "firing": { "type": "boolean" },
+        "fireSeq": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "playerId", "roomId", "displayName", "skinId", "weaponSkinId", "teamId",
+        "ready", "alive", "x", "y", "aimAngle", "health", "armor", "weaponCode",
+        "kills", "firing", "fireSeq", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only player profile containing private email PII."
+    },
+    "/users/{userId}/match_history/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchHistoryRecord" },
+      "description": "Owner-only match history records."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Non-PII leaderboard entries visible to signed-in players when isPublicLeaderboard == true."
+    },
+    "/match_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/MatchRoom" },
+      "description": "Public multiplayer & private friend rooms (doc ID is 6-char room code)."
+    },
+    "/match_rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayerState" },
+      "description": "Live player sync states inside a match room."
+    }
+  }
+}
