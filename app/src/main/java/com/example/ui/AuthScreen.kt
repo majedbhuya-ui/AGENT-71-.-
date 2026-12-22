@@ -65,13 +65,17 @@ import com.example.ui.theme.TacticalSurface
 @Composable
 fun AuthScreen(
     currentLanguage: AppLanguage,
+    isFirebaseReady: Boolean = true,
     onToggleLanguage: () -> Unit,
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onPlayOffline: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -212,11 +216,19 @@ fun AuthScreen(
 
                     Button(
                         onClick = {
+                            if (!isFirebaseReady) {
+                                onPlayOffline()
+                                return@Button
+                            }
+                            val cm = credentialManager ?: run {
+                                errorMessage = "Google Sign-In service unavailable on this device"
+                                return@Button
+                            }
                             isLoading = true
                             errorMessage = null
                             onGoogleSignInClicked(
                                 context = context,
-                                credentialManager = credentialManager,
+                                credentialManager = cm,
                                 scope = scope,
                                 onAuthSuccess = {
                                     isLoading = false
@@ -262,7 +274,11 @@ fun AuthScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = strings.signInGoogle,
+                                text = if (!isFirebaseReady) {
+                                    if (currentLanguage == AppLanguage.BN) "এখনই খেলুন ([BOT] অফলাইন ম্যাচ)" else "PLAY NOW (OFFLINE [BOT] MATCH)"
+                                } else {
+                                    strings.signInGoogle
+                                },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -281,9 +297,15 @@ fun AuthScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = strings.authPrivacyNote,
+                            text = if (!isFirebaseReady) {
+                                if (currentLanguage == AppLanguage.BN) "ক্লাউড সিঙ্ক/অনলাইন রুমের জন্য google-services.json যোগ করুন"
+                                else "Add google-services.json for Cloud Sync & Online Rooms"
+                            } else {
+                                strings.authPrivacyNote
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
