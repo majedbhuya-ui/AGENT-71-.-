@@ -19,18 +19,23 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Prepare Android SDK licenses
+      - name: Install Android API 37.0 SDK & Licenses
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           echo "Using Android SDK at: $SDK_DIR"
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          mkdir -p "$SDK_DIR/licenses"
+          echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$SDK_DIR/licenses/android-sdk-license"
+          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$SDK_DIR/licenses/android-sdk-preview-license"
           if [ -x "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          else
-            mkdir -p "$SDK_DIR/licenses"
-            echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$SDK_DIR/licenses/android-sdk-license"
-            echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$SDK_DIR/licenses/android-sdk-preview-license"
+            "$SDKMANAGER" --install "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || \
+            "$SDKMANAGER" --channel=1 --install "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || true
           fi
+          if [ -d "$SDK_DIR/platforms/android-37.0" ] && [ ! -e "$SDK_DIR/platforms/android-37" ]; then
+            ln -s "$SDK_DIR/platforms/android-37.0" "$SDK_DIR/platforms/android-37"
+          fi
+          ls -la "$SDK_DIR/platforms" "$SDK_DIR/build-tools" || true
 
       - name: Prepare debug keystore
         run: |
@@ -50,15 +55,23 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          set -o pipefail
           chmod +x gradlew || true
           if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            ./gradlew assembleDebug --no-daemon --stacktrace
+            GRADLE_CMD="./gradlew"
           else
             echo "gradle-wrapper.jar missing, downloading Gradle 9.3.1..."
             curl -sL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
             unzip -q /tmp/gradle.zip -d /tmp
-            /tmp/gradle-9.3.1/bin/gradle assembleDebug --no-daemon --stacktrace
+            GRADLE_CMD="/tmp/gradle-9.3.1/bin/gradle"
           fi
+          $GRADLE_CMD assembleDebug --no-daemon --no-configuration-cache --stacktrace 2>&1 | tee /tmp/build.log || {
+            echo "### Build Failed — Last 40 Lines" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 40 /tmp/build.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
 
       - name: Upload AGENT 71 APK Artifact
         uses: actions/upload-artifact@v7
