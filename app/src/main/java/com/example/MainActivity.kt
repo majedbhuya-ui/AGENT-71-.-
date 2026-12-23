@@ -135,7 +135,8 @@ private fun Agent71AppRoot() {
                 localStore = localProfileStore,
                 settingsRepo = settingsRepo,
                 settings = preAuthSettings,
-                soundEngine = soundEngine
+                soundEngine = soundEngine,
+                onBackToSignIn = { inOfflineLobby = false }
             )
         } else if (user == null || !isFirebaseReady) {
             AuthScreen(

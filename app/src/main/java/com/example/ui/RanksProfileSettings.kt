@@ -25,7 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Save
@@ -385,10 +388,48 @@ fun ProfileTab(
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = profile.email.ifBlank { "Google Account" },
+                                text = if (isOfflineMode) {
+                                    if (isBn) "অফলাইন প্রোফাইল" else "Offline Profile"
+                                } else {
+                                    profile.email.ifBlank { "Gmail Account" }
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Spacer(Modifier.height(4.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (isOfflineMode) RewardGold.copy(alpha = 0.14f) else DeltaEmerald.copy(alpha = 0.15f),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    if (isOfflineMode) RewardGold.copy(alpha = 0.5f) else DeltaEmerald.copy(alpha = 0.55f),
+                                    RoundedCornerShape(6.dp)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (isOfflineMode) Icons.Filled.CloudOff else Icons.Filled.CloudDone,
+                                        contentDescription = null,
+                                        tint = if (isOfflineMode) RewardGold else DeltaEmerald,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isOfflineMode) {
+                                            if (isBn) "শুধু এই ফোনে সেভ • ডিলিট করলে মুছে যাবে"
+                                            else "Local save only • Not backed up"
+                                        } else {
+                                            if (isBn) "Gmail ক্লাউডে সেভ • ডিলিট করলেও ফিরে পাবেন"
+                                            else "Gmail Cloud Save • Safe after reinstall"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isOfflineMode) RewardGold else DeltaEmerald
+                                    )
+                                }
+                            }
                         }
 
                         RankTierBadge(profile.rankTier, profile.rankPoints, isBn)
@@ -529,9 +570,23 @@ fun ProfileTab(
             }
         }
 
-        if (!isOfflineMode) {
-            item {
-                Spacer(Modifier.height(4.dp))
+        item {
+            Spacer(Modifier.height(4.dp))
+            if (isOfflineMode) {
+                Button(
+                    onClick = onSignOut,
+                    colors = ButtonDefaults.buttonColors(containerColor = TacticalOrange, contentColor = Color.White),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("offline_to_gmail_signin_button")
+                ) {
+                    Icon(Icons.Filled.Email, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (isBn) "Gmail দিয়ে সাইন আপ / লগইন স্ক্রিনে যান" else "Go to Gmail Sign-Up / Login",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            } else {
                 OutlinedButton(
                     onClick = onSignOut,
                     shape = RoundedCornerShape(12.dp),

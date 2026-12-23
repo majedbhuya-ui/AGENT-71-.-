@@ -19,16 +19,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -185,7 +188,9 @@ fun AuthScreen(
                     modifier = mod.border(1.dp, TacticalBorder, RoundedCornerShape(20.dp))
                 ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -194,7 +199,7 @@ fun AuthScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     if (errorMessage != null) {
                         Surface(
@@ -217,11 +222,19 @@ fun AuthScreen(
                     Button(
                         onClick = {
                             if (!isFirebaseReady) {
-                                onPlayOffline()
+                                errorMessage = if (currentLanguage == AppLanguage.BN) {
+                                    "এই APK-তে Gmail ক্লাউড সেভ কনফিগ (google-services.json) নেই। GitHub বিল্ডে app/google-services.json ও debug.keystore.base64 যুক্ত করুন, অথবা নিচে অফলাইন প্র্যাকটিস খেলুন।"
+                                } else {
+                                    "Gmail Cloud Save config (google-services.json) is missing in this APK. Include app/google-services.json and debug.keystore.base64 when building, or try Offline Practice below."
+                                }
                                 return@Button
                             }
                             val cm = credentialManager ?: run {
-                                errorMessage = "Google Sign-In service unavailable on this device"
+                                errorMessage = if (currentLanguage == AppLanguage.BN) {
+                                    "এই ডিভাইসে Google/Gmail সাইন-ইন সার্ভিস চালু নেই।"
+                                } else {
+                                    "Google/Gmail Sign-In service unavailable on this device."
+                                }
                                 return@Button
                             }
                             isLoading = true
@@ -230,6 +243,7 @@ fun AuthScreen(
                                 context = context,
                                 credentialManager = cm,
                                 scope = scope,
+                                isBangla = currentLanguage == AppLanguage.BN,
                                 onAuthSuccess = {
                                     isLoading = false
                                     onAuthSuccess()
@@ -249,7 +263,7 @@ fun AuthScreen(
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(vertical = 14.dp, horizontal = 24.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 20.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
@@ -268,18 +282,35 @@ fun AuthScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Filled.Shield,
-                                contentDescription = null,
+                                imageVector = Icons.Filled.Email,
+                                contentDescription = "Gmail",
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = if (!isFirebaseReady) {
-                                    if (currentLanguage == AppLanguage.BN) "গেম লবিতে প্রবেশ করুন" else "ENTER GAME LOBBY"
-                                } else {
-                                    strings.signInGoogle
-                                },
+                                text = strings.signInGoogle,
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+
+                    if (!isFirebaseReady) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onPlayOffline,
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, TacticalBorder),
+                            contentPadding = PaddingValues(vertical = 10.dp, horizontal = 16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("offline_practice_button")
+                        ) {
+                            Text(
+                                text = if (currentLanguage == AppLanguage.BN) "অফলাইন প্র্যাকটিস (শুধু এই ফোনে সেভ)"
+                                else "Offline Practice (Local Save Only)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -297,15 +328,9 @@ fun AuthScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (!isFirebaseReady) {
-                                if (currentLanguage == AppLanguage.BN) "লোকাল সেভ চালু • ক্লাউড সিঙ্কের জন্য google-services.json যোগ করুন"
-                                else "Local Save active • Add google-services.json for Cloud Sync"
-                            } else {
-                                if (currentLanguage == AppLanguage.BN) "Gmail/Google দিয়ে লগইন করলে আনইন্সটলের পরও সব ডাটা ফিরে পাবেন"
-                                else "Google/Gmail restores 100% of progress after reinstall"
-                            },
+                            text = strings.authPrivacyNote,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = DeltaEmerald,
                             textAlign = TextAlign.Center
                         )
                     }

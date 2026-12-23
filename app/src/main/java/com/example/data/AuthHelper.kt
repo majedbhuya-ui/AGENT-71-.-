@@ -83,20 +83,33 @@ fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    isBangla: Boolean = false,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     onAuthCancelled: () -> Unit = {}
 ) {
     if (!isFirebaseInitialized(context)) {
-        onAuthError("Cloud config (google-services.json) not bundled in this APK. Use Offline Battle to play now!")
+        onAuthError(
+            if (isBangla) {
+                "এই APK-তে Gmail ক্লাউড সেভ (google-services.json) যুক্ত করা হয়নি। GitHub বিল্ডে app/google-services.json যুক্ত করুন, অথবা নিচে অফলাইন প্র্যাকটিস খেলুন।"
+            } else {
+                "Gmail Cloud Save config (google-services.json) is missing in this APK. Include app/google-services.json when building, or try Offline Practice below."
+            }
+        )
         return
     }
     val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Google Sign-In without an Activity context")
+        onAuthError(
+            if (isBangla) "এই স্ক্রিন থেকে Gmail লগইন চালু করা যাচ্ছে না।"
+            else "Unable to launch Gmail Sign-In without an Activity context."
+        )
         return
     }
     val clientId = resolveDefaultWebClientId(context) ?: run {
-        onAuthError("Google Sign-In config missing: add app/google-services.json before building APK")
+        onAuthError(
+            if (isBangla) "Gmail সাইন-ইন কনফিগ পাওয়া যায়নি। APK বিল্ড করার আগে app/google-services.json যুক্ত করুন।"
+            else "Gmail Sign-In config missing: add app/google-services.json before building APK."
+        )
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -111,7 +124,7 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type")
+                onAuthError(if (isBangla) "Gmail অ্যাকাউন্ট যাচাই করা যায়নি।" else "Unexpected credential type.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
@@ -120,7 +133,19 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            val raw = e.localizedMessage.orEmpty()
+            val friendly = when {
+                raw.contains("network", ignoreCase = true) || raw.contains("unable to resolve", ignoreCase = true) ->
+                    if (isBangla) "ইন্টারনেট সংযোগ নেই। নেট চালু করে আবার চেষ্টা করুন।"
+                    else "No internet connection. Please reconnect and try again."
+                raw.contains("10") || raw.contains("developer", ignoreCase = true) ->
+                    if (isBangla) "APK-এর SHA-1 কী Firebase-এর সাথে মিলছে না (debug.keystore.base64 ও google-services.json যাচাই করুন)।"
+                    else "APK signing SHA-1 mismatch with Firebase. Check debug.keystore.base64 and google-services.json."
+                else -> raw.ifBlank {
+                    if (isBangla) "Gmail সাইন-ইন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।" else "Gmail sign-in failed. Please try again."
+                }
+            }
+            onAuthError(friendly)
         }
     }
 }

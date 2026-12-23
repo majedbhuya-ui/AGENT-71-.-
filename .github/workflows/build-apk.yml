@@ -51,13 +51,22 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+          if [ ! -s app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             echo "Restored app/google-services.json from GitHub Secret."
           fi
-          if [ -f debug.keystore.base64 ]; then
+          if [ -s app/google-services.json ]; then
+            echo "### Gmail Cloud Save: READY" >> "$GITHUB_STEP_SUMMARY"
+            echo "app/google-services.json found and will be bundled into the APK." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Gmail Cloud Save: MISSING (google-services.json not found)" >> "$GITHUB_STEP_SUMMARY"
+            echo "APK will still build with Offline Practice, but Gmail login requires app/google-services.json." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -s debug.keystore.base64 ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Signing key restored from debug.keystore.base64." >> "$GITHUB_STEP_SUMMARY"
           elif [ ! -f debug.keystore ]; then
+            echo "WARNING: debug.keystore.base64 missing; generating temporary key (SHA-1 will differ for Gmail Sign-In)." >> "$GITHUB_STEP_SUMMARY"
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \

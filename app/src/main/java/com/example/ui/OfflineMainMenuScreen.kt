@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -70,7 +71,8 @@ fun OfflineMainMenuScreen(
     localStore: LocalProfileStore,
     settingsRepo: SettingsRepository,
     settings: GameSettings,
-    soundEngine: SoundEngine
+    soundEngine: SoundEngine,
+    onBackToSignIn: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val profile by localStore.profileFlow.collectAsStateWithLifecycle(initialValue = UserProfile())
@@ -86,6 +88,10 @@ fun OfflineMainMenuScreen(
     LaunchedEffect(settings.sfxVolume, settings.musicVolume) {
         soundEngine.sfxVolume = settings.sfxVolume
         soundEngine.musicVolume = settings.musicVolume
+    }
+
+    BackHandler(enabled = !inMatch) {
+        if (activeTab != 0) activeTab = 0 else onBackToSignIn()
     }
 
     if (inMatch) {
@@ -277,7 +283,7 @@ fun OfflineMainMenuScreen(
                                 }
                             },
                             onToast = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                            onSignOut = {}
+                            onSignOut = onBackToSignIn
                         )
                     }
                 }
