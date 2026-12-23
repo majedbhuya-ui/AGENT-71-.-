@@ -27,6 +27,8 @@ data class MatchResultPayload(
     val damage: Int,
     val survivalSeconds: Int,
     val coinsEarned: Int,
+    val gemsEarned: Int = 0,
+    val rpDelta: Int = 0,
     val xpEarned: Int
 )
 
@@ -63,6 +65,30 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                     val toLog = firestoreError ?: (error as? Exception)
                     if (toLog != null && auth.currentUser?.uid == userId) {
                         handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeAllUsersForAdmin(): Flow<List<UserProfile>> = flow {
+        val path = "users"
+        emitAll(
+            db.collection("users")
+                .limit(200)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.rankPoints }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser != null) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
                     }
                     throw error
                 }
@@ -127,6 +153,7 @@ class PlayerRepository(private val db: FirebaseFirestore) {
             val existing = userRef.get().await()
             val cleanName = sanitizeDisplayName(rawName ?: email?.substringBefore("@") ?: "Agent 71")
             val safeEmail = (email ?: "").take(160)
+            val shortUid = GameCatalog.shortUidFrom(uid)
             val today = todayDateKey()
 
             if (!existing.exists()) {
@@ -134,16 +161,24 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                     "userId" to uid,
                     "displayName" to cleanName,
                     "email" to safeEmail,
+                    "shortUid" to shortUid,
+                    "avatarData" to "",
                     "level" to 1L,
                     "xp" to 0L,
                     "coins" to 300L,
+                    "gems" to 50L,
+                    "rankPoints" to 1000L,
                     "wins" to 0L,
                     "kills" to 0L,
                     "matchesPlayed" to 0L,
                     "totalDamage" to 0L,
                     "selectedSkin" to GameCatalog.DEFAULT_SKIN_ID,
+                    "selectedOutfit" to GameCatalog.DEFAULT_OUTFIT_ID,
+                    "selectedEmote" to GameCatalog.DEFAULT_EMOTE_ID,
                     "selectedWeaponSkin" to GameCatalog.DEFAULT_WEAPON_SKIN_ID,
                     "unlockedSkins" to listOf(GameCatalog.DEFAULT_SKIN_ID),
+                    "unlockedOutfits" to listOf(GameCatalog.DEFAULT_OUTFIT_ID),
+                    "unlockedEmotes" to listOf(GameCatalog.DEFAULT_EMOTE_ID),
                     "unlockedWeaponSkins" to listOf(GameCatalog.DEFAULT_WEAPON_SKIN_ID),
                     "preferredMode" to GameMode.SOLO.name,
                     "claimedMissions" to emptyList<String>(),
@@ -153,10 +188,15 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                     "dailyDamage" to 0L,
                     "dailyWins" to 0L,
                     "dailyTopTen" to 0L,
+                    "banned" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 userRef.set(profilePayload).await()
+            } else if (existing.getString("shortUid").isNullOrBlank()) {
+                runCatching {
+                    userRef.update(mapOf("shortUid" to shortUid, "updatedAt" to FieldValue.serverTimestamp())).await()
+                }
             }
 
             val boardExisting = boardRef.get().await()
@@ -166,7 +206,10 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                 val boardPayload = mapOf(
                     "userId" to uid,
                     "displayName" to sanitizeDisplayName(profile?.displayName ?: cleanName),
+                    "shortUid" to (profile?.displayUid ?: shortUid),
+                    "avatarData" to (profile?.avatarData ?: ""),
                     "level" to (profile?.level ?: 1L).coerceIn(1L, 500L),
+                    "rankPoints" to (profile?.rankPoints ?: 1000L).coerceIn(0L, 50000L),
                     "wins" to (profile?.wins ?: 0L).coerceAtLeast(0L),
                     "kills" to (profile?.kills ?: 0L).coerceAtLeast(0L),
                     "matchesPlayed" to (profile?.matchesPlayed ?: 0L).coerceAtLeast(0L),
@@ -191,17 +234,56 @@ class PlayerRepository(private val db: FirebaseFirestore) {
         return try {
             val uid = requireUserId()
             val clean = sanitizeDisplayName(newName)
-            require(clean.length in 2..24) { "Display name must be 2-24 characters" }
+            require(clean.length in 2..24) { "Display name must be 2–24 characters" }
             val userRef = db.collection("users").document(uid)
             val boardRef = db.collection("leaderboard").document(uid)
             path = userRef.path
+
+            val snap = userRef.get().await()
+            val profile = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val rem = profile?.remainingNameCooldownMs() ?: 0L
+            if (rem > 0L) {
+                val days = ((rem / 86_400_000L) + 1L).coerceAtLeast(1L)
+                error("Name can be changed again in $days day(s).")
+            }
+
             userRef.update(
-                mapOf("displayName" to clean, "updatedAt" to FieldValue.serverTimestamp())
+                mapOf(
+                    "displayName" to clean,
+                    "lastNameChangeAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             ).await()
             val boardSnap = boardRef.get().await()
             if (boardSnap.exists()) {
                 boardRef.update(
                     mapOf("displayName" to clean, "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAvatar(base64Thumbnail: String): Result<Unit> {
+        var path = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            require(base64Thumbnail.length <= 24_000) { "Avatar image too large" }
+            val userRef = db.collection("users").document(uid)
+            val boardRef = db.collection("leaderboard").document(uid)
+            path = userRef.path
+            userRef.update(
+                mapOf("avatarData" to base64Thumbnail, "updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+            val boardSnap = boardRef.get().await()
+            if (boardSnap.exists()) {
+                boardRef.update(
+                    mapOf("avatarData" to base64Thumbnail, "updatedAt" to FieldValue.serverTimestamp())
                 ).await()
             }
             Result.success(Unit)
@@ -256,6 +338,42 @@ class PlayerRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun equipOutfit(outfitId: String): Result<Unit> {
+        var path = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            path = userRef.path
+            userRef.update(
+                mapOf("selectedOutfit" to outfitId, "updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun equipEmote(emoteId: String): Result<Unit> {
+        var path = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            path = userRef.path
+            userRef.update(
+                mapOf("selectedEmote" to emoteId, "updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun equipWeaponSkin(weaponSkinId: String): Result<Unit> {
         var path = "users/unauthenticated"
         return try {
@@ -283,12 +401,9 @@ class PlayerRepository(private val db: FirebaseFirestore) {
             path = userRef.path
             db.runTransaction { tx ->
                 val snap = tx.get(userRef)
-                val profile = snap.toObject(UserProfile::class.java)
-                    ?: error("Profile missing")
-                if (skin.id in profile.unlockedSkins) {
-                    return@runTransaction
-                }
-                check(profile.coins >= skin.price) { "Insufficient coins" }
+                val profile = snap.toObject(UserProfile::class.java) ?: error("Profile missing")
+                if (skin.id in profile.unlockedSkins) return@runTransaction
+                check(profile.coins >= skin.price) { "Insufficient Coins" }
                 val newCoins = profile.coins - skin.price
                 val newUnlocked = (profile.unlockedSkins + skin.id).distinct()
                 tx.update(
@@ -316,6 +431,70 @@ class PlayerRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun purchaseOutfit(outfit: OutfitDef): Result<Unit> {
+        var path = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            path = userRef.path
+            db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val profile = snap.toObject(UserProfile::class.java) ?: error("Profile missing")
+                if (outfit.id in profile.unlockedOutfits) return@runTransaction
+                check(profile.gems >= outfit.priceGems) { "Insufficient Gems" }
+                val newGems = profile.gems - outfit.priceGems
+                val newUnlocked = (profile.unlockedOutfits + outfit.id).distinct()
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "gems" to newGems,
+                        "unlockedOutfits" to newUnlocked,
+                        "selectedOutfit" to outfit.id,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun purchaseEmote(emote: EmoteDef): Result<Unit> {
+        var path = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            path = userRef.path
+            db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val profile = snap.toObject(UserProfile::class.java) ?: error("Profile missing")
+                if (emote.id in profile.unlockedEmotes) return@runTransaction
+                check(profile.gems >= emote.priceGems) { "Insufficient Gems" }
+                val newGems = profile.gems - emote.priceGems
+                val newUnlocked = (profile.unlockedEmotes + emote.id).distinct()
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "gems" to newGems,
+                        "unlockedEmotes" to newUnlocked,
+                        "selectedEmote" to emote.id,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun purchaseWeaponSkin(skin: WeaponSkin): Result<Unit> {
         var path = "users/unauthenticated"
         return try {
@@ -324,12 +503,9 @@ class PlayerRepository(private val db: FirebaseFirestore) {
             path = userRef.path
             db.runTransaction { tx ->
                 val snap = tx.get(userRef)
-                val profile = snap.toObject(UserProfile::class.java)
-                    ?: error("Profile missing")
-                if (skin.id in profile.unlockedWeaponSkins) {
-                    return@runTransaction
-                }
-                check(profile.coins >= skin.price) { "Insufficient coins" }
+                val profile = snap.toObject(UserProfile::class.java) ?: error("Profile missing")
+                if (skin.id in profile.unlockedWeaponSkins) return@runTransaction
+                check(profile.coins >= skin.price) { "Insufficient Coins" }
                 val newCoins = profile.coins - skin.price
                 val newUnlocked = (profile.unlockedWeaponSkins + skin.id).distinct()
                 tx.update(
@@ -368,6 +544,7 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                 val progress = profile.missionProgress(mission, today)
                 check(progress >= mission.target) { "Mission not complete yet" }
                 val newCoins = profile.coins + mission.rewardCoins.coerceIn(0, 1000)
+                val newGems = profile.gems + mission.rewardGems.coerceIn(0, 200)
                 val newXp = profile.xp + mission.rewardXp.coerceIn(0, 1000)
                 val newLevel = GameCatalog.levelFromXp(newXp).toLong().coerceAtMost(profile.level + 5L)
                 updatedLevel = newLevel
@@ -378,6 +555,7 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                     userRef,
                     mapOf(
                         "coins" to newCoins,
+                        "gems" to newGems,
                         "xp" to newXp,
                         "level" to newLevel,
                         "claimedMissions" to prunedClaimed,
@@ -411,17 +589,22 @@ class PlayerRepository(private val db: FirebaseFirestore) {
             path = userRef.path
 
             val safeRank = result.rank.coerceIn(1, 50)
-            val safeKills = result.kills.coerceIn(0, 49)
+            val safeKills = result.kills.coerceIn(0, 25)
             val safeDamage = result.damage.coerceIn(0, 50000)
             val safeSurvival = result.survivalSeconds.coerceIn(0, 3600)
             val safeCoins = result.coinsEarned.coerceIn(0, 2000)
+            val safeGems = result.gemsEarned.coerceIn(0, 100)
+            val safeRpDelta = result.rpDelta.coerceIn(-60, 120)
             val safeXp = result.xpEarned.coerceIn(0, 2500)
             val isWin = if (safeRank == 1) 1L else 0L
-            val isTop10 = if (safeRank <= 10) 1L else 0L
+            val isTop5 = if (safeRank <= 5) 1L else 0L
 
             var finalDisplayName = "Agent 71"
+            var finalShortUid = GameCatalog.shortUidFrom(uid)
+            var finalAvatar = ""
             var finalSkin = GameCatalog.DEFAULT_SKIN_ID
             var finalLevel = 1L
+            var finalRp = 1000L
             var finalWins = 0L
             var finalKills = 0L
             var finalMatches = 0L
@@ -431,6 +614,8 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                 val p = snap.toObject(UserProfile::class.java) ?: error("Profile missing")
                 val sameDay = p.dailyDateKey == today
                 val newCoins = p.coins + safeCoins
+                val newGems = p.gems + safeGems
+                val newRp = (p.rankPoints + safeRpDelta).coerceIn(0L, 50000L)
                 val newXp = p.xp + safeXp
                 val newLevel = GameCatalog.levelFromXp(newXp).toLong().coerceAtMost(p.level + 5L)
                 val newWins = p.wins + isWin
@@ -442,13 +627,16 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                 val newDailyMatches = (if (sameDay) p.dailyMatches else 0L) + 1L
                 val newDailyDamage = (if (sameDay) p.dailyDamage else 0L) + safeDamage
                 val newDailyWins = (if (sameDay) p.dailyWins else 0L) + isWin
-                val newDailyTopTen = (if (sameDay) p.dailyTopTen else 0L) + isTop10
+                val newDailyTopTen = (if (sameDay) p.dailyTopTen else 0L) + isTop5
 
                 val prunedClaims = if (sameDay) p.claimedMissions else p.claimedMissions.filter { !it.startsWith("d_") }
 
                 finalDisplayName = sanitizeDisplayName(p.displayName)
+                finalShortUid = p.displayUid
+                finalAvatar = p.avatarData
                 finalSkin = p.selectedSkin
                 finalLevel = newLevel
+                finalRp = newRp
                 finalWins = newWins
                 finalKills = newKills
                 finalMatches = newMatches
@@ -457,6 +645,8 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                     userRef,
                     mapOf(
                         "coins" to newCoins,
+                        "gems" to newGems,
+                        "rankPoints" to newRp,
                         "xp" to newXp,
                         "level" to newLevel,
                         "wins" to newWins,
@@ -483,6 +673,8 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                     "damage" to safeDamage.toLong(),
                     "survivalSeconds" to safeSurvival.toLong(),
                     "coinsEarned" to safeCoins.toLong(),
+                    "gemsEarned" to safeGems.toLong(),
+                    "rpDelta" to safeRpDelta.toLong(),
                     "xpEarned" to safeXp.toLong(),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
@@ -493,7 +685,10 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                 boardRef.update(
                     mapOf(
                         "displayName" to finalDisplayName,
+                        "shortUid" to finalShortUid,
+                        "avatarData" to finalAvatar,
                         "level" to finalLevel,
+                        "rankPoints" to finalRp,
                         "wins" to finalWins,
                         "kills" to finalKills,
                         "matchesPlayed" to finalMatches,
@@ -507,7 +702,10 @@ class PlayerRepository(private val db: FirebaseFirestore) {
                     mapOf(
                         "userId" to uid,
                         "displayName" to finalDisplayName,
+                        "shortUid" to finalShortUid,
+                        "avatarData" to finalAvatar,
                         "level" to finalLevel,
+                        "rankPoints" to finalRp,
                         "wins" to finalWins,
                         "kills" to finalKills,
                         "matchesPlayed" to finalMatches,
@@ -523,6 +721,68 @@ class PlayerRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ADMIN FULL CONTROL (Strictly enforced by Firestore isAdmin() = verified majedbhuya@gmail.com) ---
+    suspend fun adminUpdateUser(
+        targetUid: String,
+        newName: String? = null,
+        coins: Long? = null,
+        gems: Long? = null,
+        rankPoints: Long? = null,
+        level: Long? = null,
+        banned: Boolean? = null,
+        unlockAll: Boolean = false
+    ): Result<Unit> {
+        val path = "users/$targetUid"
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+            newName?.let { updates["displayName"] = sanitizeDisplayName(it) }
+            coins?.let { updates["coins"] = it.coerceAtLeast(0L) }
+            gems?.let { updates["gems"] = it.coerceAtLeast(0L) }
+            rankPoints?.let { updates["rankPoints"] = it.coerceIn(0L, 50000L) }
+            level?.let { updates["level"] = it.coerceIn(1L, 500L) }
+            banned?.let { updates["banned"] = it }
+            if (unlockAll) {
+                updates["unlockedSkins"] = GameCatalog.agentSkins.map { it.id }
+                updates["unlockedOutfits"] = GameCatalog.outfits.map { it.id }
+                updates["unlockedEmotes"] = GameCatalog.emotes.map { it.id }
+                updates["unlockedWeaponSkins"] = GameCatalog.weaponSkins.map { it.id }
+            }
+            db.collection("users").document(targetUid).update(updates).await()
+            // Sync leaderboard display fields if doc exists
+            val boardRef = db.collection("leaderboard").document(targetUid)
+            val boardSnap = boardRef.get().await()
+            if (boardSnap.exists()) {
+                val bUpdates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+                newName?.let { bUpdates["displayName"] = sanitizeDisplayName(it) }
+                rankPoints?.let { bUpdates["rankPoints"] = it.coerceIn(0L, 50000L) }
+                level?.let { bUpdates["level"] = it.coerceIn(1L, 500L) }
+                boardRef.update(bUpdates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteUser(targetUid: String): Result<Unit> {
+        val path = "users/$targetUid"
+        return try {
+            requireUserId()
+            db.collection("users").document(targetUid).delete().await()
+            runCatching { db.collection("leaderboard").document(targetUid).delete().await() }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

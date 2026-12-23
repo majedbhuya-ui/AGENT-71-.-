@@ -275,7 +275,7 @@ fun AuthScreen(
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 text = if (!isFirebaseReady) {
-                                    if (currentLanguage == AppLanguage.BN) "এখনই খেলুন ([BOT] অফলাইন ম্যাচ)" else "PLAY NOW (OFFLINE [BOT] MATCH)"
+                                    if (currentLanguage == AppLanguage.BN) "গেম লবিতে প্রবেশ করুন" else "ENTER GAME LOBBY"
                                 } else {
                                     strings.signInGoogle
                                 },
@@ -298,10 +298,11 @@ fun AuthScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (!isFirebaseReady) {
-                                if (currentLanguage == AppLanguage.BN) "ক্লাউড সিঙ্ক/অনলাইন রুমের জন্য google-services.json যোগ করুন"
-                                else "Add google-services.json for Cloud Sync & Online Rooms"
+                                if (currentLanguage == AppLanguage.BN) "লোকাল সেভ চালু • ক্লাউড সিঙ্কের জন্য google-services.json যোগ করুন"
+                                else "Local Save active • Add google-services.json for Cloud Sync"
                             } else {
-                                strings.authPrivacyNote
+                                if (currentLanguage == AppLanguage.BN) "Gmail/Google দিয়ে লগইন করলে আনইন্সটলের পরও সব ডাটা ফিরে পাবেন"
+                                else "Google/Gmail restores 100% of progress after reinstall"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -2,22 +2,30 @@
   "entities": {
     "UserProfile": {
       "title": "User Profile",
-      "description": "Private authenticated player account, progression, skins, missions, and stats. Owner-only (or verified admin majedbhuya@gmail.com).",
+      "description": "Authenticated player account, progression, Coins/Gems currencies, Characters, Outfits, Emotes, Gallery Avatar, 7-day name cooldown, and stats. Owner-only (or full access for verified admin majedbhuya@gmail.com).",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "displayName": { "type": "string" },
         "email": { "type": "string" },
+        "shortUid": { "type": "string" },
+        "avatarData": { "type": "string", "description": "Compact 96x96 Base64 JPEG avatar from zero-permission Android Photo Picker." },
         "level": { "type": "integer" },
         "xp": { "type": "integer" },
-        "coins": { "type": "integer" },
+        "coins": { "type": "integer", "description": "Currency used for Characters and Weapon Skins." },
+        "gems": { "type": "integer", "description": "Currency used for Outfits and Emotes in the Store." },
+        "rankPoints": { "type": "integer" },
         "wins": { "type": "integer" },
         "kills": { "type": "integer" },
         "matchesPlayed": { "type": "integer" },
         "totalDamage": { "type": "integer" },
         "selectedSkin": { "type": "string" },
+        "selectedOutfit": { "type": "string" },
+        "selectedEmote": { "type": "string" },
         "selectedWeaponSkin": { "type": "string" },
         "unlockedSkins": { "type": "array" },
+        "unlockedOutfits": { "type": "array" },
+        "unlockedEmotes": { "type": "array" },
         "unlockedWeaponSkins": { "type": "array" },
         "preferredMode": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
         "claimedMissions": { "type": "array" },
@@ -27,20 +35,24 @@
         "dailyDamage": { "type": "integer" },
         "dailyWins": { "type": "integer" },
         "dailyTopTen": { "type": "integer" },
+        "banned": { "type": "boolean" },
+        "lastNameChangeAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId", "displayName", "email", "level", "xp", "coins", "wins", "kills",
-        "matchesPlayed", "totalDamage", "selectedSkin", "selectedWeaponSkin",
-        "unlockedSkins", "unlockedWeaponSkins", "preferredMode", "claimedMissions",
-        "dailyDateKey", "dailyKills", "dailyMatches", "dailyDamage", "dailyWins",
-        "dailyTopTen", "createdAt", "updatedAt"
+        "userId", "displayName", "email", "shortUid", "avatarData", "level", "xp",
+        "coins", "gems", "rankPoints", "wins", "kills", "matchesPlayed", "totalDamage",
+        "selectedSkin", "selectedOutfit", "selectedEmote", "selectedWeaponSkin",
+        "unlockedSkins", "unlockedOutfits", "unlockedEmotes", "unlockedWeaponSkins",
+        "preferredMode", "claimedMissions", "dailyDateKey", "dailyKills",
+        "dailyMatches", "dailyDamage", "dailyWins", "dailyTopTen", "banned",
+        "createdAt", "updatedAt"
       ]
     },
     "MatchHistoryRecord": {
       "title": "Match History Record",
-      "description": "Immutable completed match summary under /users/{userId}/match_history.",
+      "description": "Immutable completed BR Rank match summary under /users/{userId}/match_history.",
       "type": "object",
       "properties": {
         "mode": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
@@ -49,6 +61,8 @@
         "damage": { "type": "integer" },
         "survivalSeconds": { "type": "integer" },
         "coinsEarned": { "type": "integer" },
+        "gemsEarned": { "type": "integer" },
+        "rpDelta": { "type": "integer" },
         "xpEarned": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -56,12 +70,15 @@
     },
     "LeaderboardEntry": {
       "title": "Leaderboard Entry",
-      "description": "Non-PII cloud leaderboard projection.",
+      "description": "Non-PII cloud leaderboard projection with Rank Points, UID, and compact avatar thumbnail.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "displayName": { "type": "string" },
+        "shortUid": { "type": "string" },
+        "avatarData": { "type": "string" },
         "level": { "type": "integer" },
+        "rankPoints": { "type": "integer" },
         "wins": { "type": "integer" },
         "kills": { "type": "integer" },
         "matchesPlayed": { "type": "integer" },
@@ -74,10 +91,10 @@
     },
     "MatchRoom": {
       "title": "Online Match Room",
-      "description": "Real-time multiplayer or private friend room coordinated via Firestore snapshots.",
+      "description": "Real-time multiplayer BR Rank room (up to 20 players) coordinated via Firestore snapshots.",
       "type": "object",
       "properties": {
-        "roomCode": { "type": "string", "description": "6-character alphanumeric room code matching doc ID." },
+        "roomCode": { "type": "string" },
         "hostId": { "type": "string" },
         "hostName": { "type": "string" },
         "mode": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
@@ -132,11 +149,11 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Owner-only player profile containing private email PII."
+      "description": "Owner-only player profile containing private email PII. Full control for verified admin majedbhuya@gmail.com."
     },
     "/users/{userId}/match_history/{matchId}": {
       "schema": { "$ref": "#/entities/MatchHistoryRecord" },
-      "description": "Owner-only match history records."
+      "description": "Owner-only immutable match history records."
     },
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
@@ -144,7 +161,7 @@
     },
     "/match_rooms/{roomId}": {
       "schema": { "$ref": "#/entities/MatchRoom" },
-      "description": "Public multiplayer & private friend rooms (doc ID is 6-char room code)."
+      "description": "Public multiplayer & private friend rooms (doc ID is 6-char room code, up to 20 players)."
     },
     "/match_rooms/{roomId}/players/{playerId}": {
       "schema": { "$ref": "#/entities/RoomPlayerState" },

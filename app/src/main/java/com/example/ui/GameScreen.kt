@@ -94,6 +94,8 @@ fun GameScreen(
     mode: GameMode,
     playerName: String,
     playerSkinId: String,
+    playerOutfitId: String = com.example.data.GameCatalog.DEFAULT_OUTFIT_ID,
+    playerEmoteId: String = com.example.data.GameCatalog.DEFAULT_EMOTE_ID,
     playerWeaponSkinId: String,
     settings: GameSettings,
     soundEngine: SoundEngine,
@@ -110,11 +112,12 @@ fun GameScreen(
     val isBn = settings.languageCode == AppLanguage.BN.code
     val netScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    val engine = remember(mode, playerName, playerSkinId, playerWeaponSkinId, onlineRoom?.id) {
+    val engine = remember(mode, playerName, playerSkinId, playerOutfitId, playerWeaponSkinId, onlineRoom?.id) {
         GameEngine(
             mode = mode,
             playerName = playerName,
             playerSkinId = playerSkinId,
+            playerOutfitId = playerOutfitId,
             playerWeaponSkinId = playerWeaponSkinId,
             soundEngine = soundEngine,
             mapSeed = onlineRoom?.mapSeed ?: System.currentTimeMillis(),
@@ -159,7 +162,7 @@ fun GameScreen(
     }
 
     BackHandler {
-        if (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.COUNTDOWN) {
+        if (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.AIRPLANE || hud.phase == GamePhase.COUNTDOWN) {
             showPauseDialog = true
             engine.setPaused(true)
         } else {
@@ -439,8 +442,123 @@ fun GameScreen(
             }
         }
 
-        // --- BOTTOM MULTI-TOUCH CONTROLS ---
-        if (hud.phase == GamePhase.PLAYING) {
+        // --- AIRPLANE DROP HUD (Free Fire-style C-130 flight!) ---
+        if (hud.phase == GamePhase.AIRPLANE && hud.dropState == com.example.game.DropState.ON_PLANE) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 18.dp)
+            ) {
+                // Top-center onboard counter & flight bar
+                Surface(
+                    color = TacticalBgDeep.copy(alpha = 0.84f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 44.dp)
+                        .border(1.5.dp, RewardGold, RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = if (isBn) "প্লেনে আছে: ${hud.onPlaneCount} / 20" else "ON PLANE: ${hud.onPlaneCount} / 20",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = RewardGold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { hud.planeProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier.width(190.dp).height(6.dp).clip(RoundedCornerShape(4.dp)),
+                            color = TacticalOrange,
+                            trackColor = Color.White.copy(alpha = 0.2f)
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (isBn) "পছন্দের জায়গায় JUMP করুন (শেষ হলে অটো জাম্প)" else "Tap JUMP anytime (auto-jumps at end)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+
+                // Bottom-right big golden JUMP button
+                Button(
+                    onClick = { engine.triggerJump() },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = RewardGold, contentColor = TacticalBgDeep),
+                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 16.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .border(2.dp, Color.White, RoundedCornerShape(18.dp))
+                        .testTag("plane_jump_button")
+                ) {
+                    Text(
+                        text = if (isBn) "🪂 জাম্প (JUMP)" else "🪂 JUMP",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)
+                    )
+                }
+            }
+        }
+
+        // --- SKYDIVING / PARACHUTE STEERING HUD ---
+        if (hud.phase == GamePhase.PLAYING && hud.dropState != com.example.game.DropState.LANDED) {
+            val isChute = hud.dropState == com.example.game.DropState.PARACHUTE
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
+            ) {
+                Surface(
+                    color = TacticalBgDeep.copy(alpha = 0.82f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 46.dp)
+                        .border(1.5.dp, if (isChute) DeltaEmerald else ArmorCyan, RoundedCornerShape(14.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = if (isChute) {
+                                if (isBn) "🪂 প্যারাস্যুট খোলা • ${hud.altitudePercent}m" else "🪂 PARACHUTE • ${hud.altitudePercent}m"
+                            } else {
+                                if (isBn) "স্কাইডাইভ • ${hud.altitudePercent}m" else "SKYDIVING • ${hud.altitudePercent}m"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (isChute) DeltaEmerald else ArmorCyan
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { (hud.altitudePercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.width(160.dp).height(6.dp).clip(RoundedCornerShape(4.dp)),
+                            color = if (isChute) DeltaEmerald else ArmorCyan,
+                            trackColor = Color.White.copy(alpha = 0.2f)
+                        )
+                    }
+                }
+
+                // Steering joystick while descending
+                VirtualJoystick(
+                    modifier = Modifier.align(Alignment.BottomStart).testTag("skydive_joystick"),
+                    sizeDp = 128.dp,
+                    accentColor = if (isChute) DeltaEmerald else ArmorCyan,
+                    isFiringRing = false,
+                    onVectorChanged = { dx, dy, _, _, _ ->
+                        engine.inputMoveX = dx
+                        engine.inputMoveY = dy
+                    }
+                )
+            }
+        }
+
+        // --- BOTTOM MULTI-TOUCH CONTROLS (GROUNDED COMBAT) ---
+        if (hud.phase == GamePhase.PLAYING && hud.dropState == com.example.game.DropState.LANDED) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -462,12 +580,13 @@ fun GameScreen(
                     }
                 )
 
-                // CENTER: 3-Slot Weapon Switcher
+                // CENTER: 3-Slot Weapon Switcher + Emote button
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     hud.slots.forEachIndexed { idx, slot ->
                         val active = hud.activeSlot == idx
@@ -507,6 +626,21 @@ fun GameScreen(
                             }
                         }
                     }
+                    // Equipped Emote trigger chip
+                    val emoteObj = com.example.data.GameCatalog.emoteById(playerEmoteId)
+                    Surface(
+                        onClick = { engine.triggerEmote(playerEmoteId) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = TacticalBgDeep.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .size(50.dp)
+                            .border(1.5.dp, RewardGold.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                            .testTag("ingame_emote_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(emoteObj.emoji, fontSize = 20.sp)
+                        }
+                    }
                 }
 
                 // RIGHT: Action Buttons + Aim-and-Fire Virtual Joystick
@@ -515,7 +649,6 @@ fun GameScreen(
                     horizontalAlignment = Alignment.End
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // Loot pickup button (bright gold when standing near loot/crate!)
                         val hasLoot = hud.nearLootLabel != null
                         TacticalActionChip(
                             icon = Icons.Filled.Inventory2,
@@ -526,7 +659,6 @@ fun GameScreen(
                             onClick = { engine.tryManualPickup() }
                         )
 
-                        // Medkit heal button
                         TacticalActionChip(
                             icon = Icons.Filled.LocalHospital,
                             label = "x${hud.medkits}",
@@ -577,14 +709,14 @@ fun GameScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(TacticalBgDeep.copy(alpha = 0.6f)),
+                    .background(TacticalBgDeep.copy(alpha = 0.55f)),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = strings.deployingIn,
+                        text = if (isBn) "BR RANK • প্লেন ছাড়ছে..." else "BR RANK • BOARDING PLANE",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = DeltaEmerald
+                        color = RewardGold
                     )
                     Text(
                         text = "${hud.countdownSeconds}",
@@ -593,9 +725,9 @@ fun GameScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "${mode.displayCode} • ${strings.modeBotHint}",
+                        text = if (isBn) "২০ জন প্লেয়ার • প্লেন থেকে জাম্প ও প্যারাস্যুট ল্যান্ডিং" else "20 Players • Airplane Drop & Parachute Landing",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = Color.White.copy(alpha = 0.9f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 24.dp)
                     )
@@ -634,7 +766,7 @@ fun GameScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = if (isVictory) strings.victoryTitle else "${strings.eliminatedTitle} — #${hud.rank}",
+                            text = if (isVictory) (if (isBn) "বুইয়া! — #১" else "BOOYAH! — #1") else "${strings.eliminatedTitle} — #${hud.rank}",
                             style = MaterialTheme.typography.headlineLarge,
                             color = if (isVictory) RewardGold else Color.White,
                             textAlign = TextAlign.Center
@@ -645,16 +777,16 @@ fun GameScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            ResultStatTile(strings.rankLabel, "#${hud.rank}", if (isVictory) RewardGold else Color.White)
+                            ResultStatTile(strings.rankLabel, "#${hud.rank}/20", if (isVictory) RewardGold else Color.White)
                             ResultStatTile(strings.kills, "${hud.kills}", TacticalOrange)
                             ResultStatTile(strings.survivalLabel, formatClock(hud.survivalSeconds), DeltaEmerald)
-                            ResultStatTile(strings.damageLabel, "${hud.damageDealt}", ArmorCyan)
+                            ResultStatTile("RP", "${if ((res?.rpDelta ?: 0) >= 0) "+" else ""}${res?.rpDelta ?: 0}", if ((res?.rpDelta ?: 0) >= 0) DeltaEmerald else DangerCrimson)
                         }
                         Spacer(Modifier.height(14.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Surface(
                                 color = Color(0xFF3A2900),
@@ -662,11 +794,24 @@ fun GameScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(8.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(strings.coinsEarned, style = MaterialTheme.typography.labelSmall, color = RewardGold)
-                                    Text("+${res?.coinsEarned ?: 0}", style = MaterialTheme.typography.headlineMedium, color = RewardGold)
+                                    Text("+${res?.coinsEarned ?: 0}", style = MaterialTheme.typography.titleLarge, color = RewardGold)
+                                }
+                            }
+                            Surface(
+                                color = Color(0xFF082F49),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("GEMS", style = MaterialTheme.typography.labelSmall, color = ArmorCyan)
+                                    Text("+${res?.gemsEarned ?: 0}", style = MaterialTheme.typography.titleLarge, color = ArmorCyan)
                                 }
                             }
                             Surface(
@@ -675,11 +820,11 @@ fun GameScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(8.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(strings.xpEarned, style = MaterialTheme.typography.labelSmall, color = DeltaEmerald)
-                                    Text("+${res?.xpEarned ?: 0}", style = MaterialTheme.typography.headlineMedium, color = DeltaEmerald)
+                                    Text("+${res?.xpEarned ?: 0}", style = MaterialTheme.typography.titleLarge, color = DeltaEmerald)
                                 }
                             }
                         }

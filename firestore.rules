@@ -41,6 +41,20 @@ service cloud.firestore {
       ];
     }
 
+    function isValidOutfit(outfit) {
+      return outfit in [
+        'outfit_street', 'outfit_crimson_hood', 'outfit_cyber_jacket',
+        'outfit_cobra_vest', 'outfit_royal_sherwani'
+      ];
+    }
+
+    function isValidEmote(emote) {
+      return emote in [
+        'emote_salute', 'emote_wave', 'emote_dance',
+        'emote_flex', 'emote_crown'
+      ];
+    }
+
     function isValidWeaponSkin(skin) {
       return skin in [
         'std_matte', 'delta_camo', 'hazard_orange', 'arctic_steel', 'royal_gold'
@@ -51,70 +65,70 @@ service cloud.firestore {
       return d.userId == userId &&
         d.displayName is string && d.displayName.size() >= 2 && d.displayName.size() <= 24 &&
         d.email is string && d.email.size() <= 160 &&
+        d.get('avatarData', '') is string && d.get('avatarData', '').size() <= 24000 &&
         d.level is int && d.level >= 1 && d.level <= 500 &&
         d.xp is int && d.xp >= 0 &&
         d.coins is int && d.coins >= 0 &&
+        d.get('gems', 0) is int && d.get('gems', 0) >= 0 &&
+        d.get('rankPoints', 1000) is int && d.get('rankPoints', 1000) >= 0 && d.get('rankPoints', 1000) <= 50000 &&
         d.wins is int && d.wins >= 0 &&
         d.kills is int && d.kills >= 0 &&
         d.matchesPlayed is int && d.matchesPlayed >= 0 &&
         d.totalDamage is int && d.totalDamage >= 0 &&
         isValidSkin(d.selectedSkin) &&
+        isValidOutfit(d.get('selectedOutfit', 'outfit_street')) &&
+        isValidEmote(d.get('selectedEmote', 'emote_salute')) &&
         isValidWeaponSkin(d.selectedWeaponSkin) &&
         d.unlockedSkins is list && d.unlockedSkins.size() <= 20 &&
-        (d.unlockedSkins.size() == 0 || d.unlockedSkins[0] is string) &&
         d.unlockedWeaponSkins is list && d.unlockedWeaponSkins.size() <= 20 &&
-        (d.unlockedWeaponSkins.size() == 0 || d.unlockedWeaponSkins[0] is string) &&
         d.preferredMode in ['SOLO', 'DUO', 'SQUAD'] &&
         d.claimedMissions is list && d.claimedMissions.size() <= 40 &&
-        (d.claimedMissions.size() == 0 || d.claimedMissions[0] is string) &&
-        d.dailyDateKey is string && d.dailyDateKey.size() <= 16 &&
-        d.dailyKills is int && d.dailyKills >= 0 &&
-        d.dailyMatches is int && d.dailyMatches >= 0 &&
-        d.dailyDamage is int && d.dailyDamage >= 0 &&
-        d.dailyWins is int && d.dailyWins >= 0 &&
-        d.dailyTopTen is int && d.dailyTopTen >= 0 &&
-        d.createdAt is timestamp && d.createdAt <= request.time &&
+        d.get('banned', false) is bool &&
+        d.createdAt is timestamp &&
         d.updatedAt is timestamp && d.updatedAt <= request.time;
     }
 
-    function isValidUserAction(d, e) {
+    function nameCooldownPassed(e) {
+      return !('lastNameChangeAt' in e) || request.time >= e.lastNameChangeAt + duration.value(7, 'd');
+    }
+
+    function isValidUserEquip(d, e) {
       let keys = d.diff(e).affectedKeys();
-      return keys.hasOnly(['displayName', 'updatedAt']) ||
+      return keys.hasOnly(['avatarData', 'updatedAt']) ||
         keys.hasOnly(['preferredMode', 'updatedAt']) ||
+        keys.hasOnly(['shortUid', 'updatedAt']) ||
         (keys.hasOnly(['selectedSkin', 'updatedAt']) && d.selectedSkin in e.unlockedSkins) ||
-        (keys.hasOnly(['selectedWeaponSkin', 'updatedAt']) && d.selectedWeaponSkin in e.unlockedWeaponSkins) ||
-        (
-          keys.hasAll(['coins', 'unlockedSkins', 'selectedSkin', 'updatedAt']) &&
-          keys.hasOnly(['coins', 'unlockedSkins', 'selectedSkin', 'updatedAt']) &&
-          d.coins < e.coins &&
-          d.unlockedSkins.size() == e.unlockedSkins.size() + 1
-        ) ||
-        (
-          keys.hasAll(['coins', 'unlockedWeaponSkins', 'selectedWeaponSkin', 'updatedAt']) &&
-          keys.hasOnly(['coins', 'unlockedWeaponSkins', 'selectedWeaponSkin', 'updatedAt']) &&
-          d.coins < e.coins &&
-          d.unlockedWeaponSkins.size() == e.unlockedWeaponSkins.size() + 1
-        ) ||
-        (
-          keys.hasOnly(['coins', 'xp', 'level', 'claimedMissions', 'updatedAt']) &&
+        (keys.hasOnly(['selectedOutfit', 'updatedAt']) && d.selectedOutfit in e.get('unlockedOutfits', ['outfit_street'])) ||
+        (keys.hasOnly(['selectedEmote', 'updatedAt']) && d.selectedEmote in e.get('unlockedEmotes', ['emote_salute'])) ||
+        (keys.hasOnly(['selectedWeaponSkin', 'updatedAt']) && d.selectedWeaponSkin in e.unlockedWeaponSkins);
+    }
+
+    function isValidUserPurchase(d, e) {
+      let keys = d.diff(e).affectedKeys();
+      return (keys.hasOnly(['coins', 'unlockedSkins', 'selectedSkin', 'updatedAt']) && d.coins < e.coins) ||
+        (keys.hasOnly(['coins', 'unlockedWeaponSkins', 'selectedWeaponSkin', 'updatedAt']) && d.coins < e.coins) ||
+        (keys.hasOnly(['gems', 'unlockedOutfits', 'selectedOutfit', 'updatedAt']) && d.gems < e.get('gems', 0)) ||
+        (keys.hasOnly(['gems', 'unlockedEmotes', 'selectedEmote', 'updatedAt']) && d.gems < e.get('gems', 0));
+    }
+
+    function isValidUserProgression(d, e) {
+      let keys = d.diff(e).affectedKeys();
+      let eg = e.get('gems', 0);
+      let dg = d.get('gems', 0);
+      return (
+          keys.hasOnly(['coins', 'gems', 'xp', 'level', 'claimedMissions', 'updatedAt']) &&
           d.coins >= e.coins && d.coins <= e.coins + 1000 &&
+          dg >= eg && dg <= eg + 200 &&
           d.xp >= e.xp && d.xp <= e.xp + 1000 &&
-          d.level >= e.level && d.level <= e.level + 5 &&
-          d.claimedMissions.size() >= e.claimedMissions.size()
-        ) ||
-        (
-          keys.hasOnly([
-            'coins', 'xp', 'level', 'wins', 'kills', 'matchesPlayed', 'totalDamage',
-            'dailyDateKey', 'dailyKills', 'dailyMatches', 'dailyDamage', 'dailyWins',
-            'dailyTopTen', 'claimedMissions', 'updatedAt'
-          ]) &&
+          d.level >= e.level && d.level <= e.level + 5
+        ) || (
+          keys.size() >= 7 &&
           d.coins >= e.coins && d.coins <= e.coins + 2000 &&
+          dg >= eg && dg <= eg + 100 &&
           d.xp >= e.xp && d.xp <= e.xp + 2500 &&
-          d.level >= e.level && d.level <= e.level + 5 &&
-          d.wins >= e.wins && d.wins <= e.wins + 1 &&
-          d.kills >= e.kills && d.kills <= e.kills + 50 &&
           d.matchesPlayed == e.matchesPlayed + 1 &&
-          d.totalDamage >= e.totalDamage && d.totalDamage <= e.totalDamage + 50000
+          d.kills >= e.kills && d.kills <= e.kills + 25 &&
+          d.wins >= e.wins && d.wins <= e.wins + 1
         );
     }
 
@@ -125,7 +139,7 @@ service cloud.firestore {
         ]) &&
         d.keys().hasOnly([
           'mode', 'rank', 'kills', 'damage', 'survivalSeconds',
-          'coinsEarned', 'xpEarned', 'createdAt'
+          'coinsEarned', 'gemsEarned', 'rpDelta', 'xpEarned', 'createdAt'
         ]) &&
         d.mode in ['SOLO', 'DUO', 'SQUAD'] &&
         d.rank is int && d.rank >= 1 && d.rank <= 50 &&
@@ -133,6 +147,8 @@ service cloud.firestore {
         d.damage is int && d.damage >= 0 && d.damage <= 50000 &&
         d.survivalSeconds is int && d.survivalSeconds >= 0 && d.survivalSeconds <= 3600 &&
         d.coinsEarned is int && d.coinsEarned >= 0 && d.coinsEarned <= 10000 &&
+        (!('gemsEarned' in d) || (d.gemsEarned is int && d.gemsEarned >= 0 && d.gemsEarned <= 500)) &&
+        (!('rpDelta' in d) || (d.rpDelta is int && d.rpDelta >= -100 && d.rpDelta <= 200)) &&
         d.xpEarned is int && d.xpEarned >= 0 && d.xpEarned <= 10000 &&
         d.createdAt is timestamp && d.createdAt <= request.time;
     }
@@ -140,7 +156,10 @@ service cloud.firestore {
     function isValidLeaderboardEntry(d, userId) {
       return d.userId == userId &&
         d.displayName is string && d.displayName.size() >= 2 && d.displayName.size() <= 24 &&
+        (!('shortUid' in d) || (d.shortUid is string && d.shortUid.size() <= 24)) &&
+        (!('avatarData' in d) || (d.avatarData is string && d.avatarData.size() <= 24000)) &&
         d.level is int && d.level >= 1 && d.level <= 500 &&
+        (!('rankPoints' in d) || (d.rankPoints is int && d.rankPoints >= 0 && d.rankPoints <= 50000)) &&
         d.wins is int && d.wins >= 0 && d.wins <= 100000 &&
         d.kills is int && d.kills >= 0 && d.kills <= 1000000 &&
         d.matchesPlayed is int && d.matchesPlayed >= 0 && d.matchesPlayed <= 500000 &&
@@ -158,9 +177,9 @@ service cloud.firestore {
         d.mode in ['SOLO', 'DUO', 'SQUAD'] &&
         d.privateRoom is bool &&
         d.fillBots is bool &&
-        d.maxPlayers is int && d.maxPlayers >= 2 && d.maxPlayers <= 16 &&
+        d.maxPlayers is int && d.maxPlayers >= 2 && d.maxPlayers <= 20 &&
         d.playerCount is int && d.playerCount >= 0 && d.playerCount <= d.maxPlayers &&
-        d.memberUids is list && d.memberUids.size() <= 16 &&
+        d.memberUids is list && d.memberUids.size() <= 20 &&
         (d.memberUids.size() == 0 || d.memberUids[0] is string) &&
         d.status in ['WAITING', 'STARTING', 'PLAYING', 'FINISHED'] &&
         d.mapSeed is int && d.mapSeed >= 0 &&
@@ -175,13 +194,13 @@ service cloud.firestore {
         d.displayName is string && d.displayName.size() >= 2 && d.displayName.size() <= 24 &&
         isValidSkin(d.skinId) &&
         isValidWeaponSkin(d.weaponSkinId) &&
-        d.teamId is int && d.teamId >= 1 && d.teamId <= 16 &&
+        d.teamId is int && d.teamId >= 1 && d.teamId <= 20 &&
         d.ready is bool &&
         d.alive is bool &&
         d.x is number && d.x >= 0 && d.x <= 3600 &&
         d.y is number && d.y >= 0 && d.y <= 3600 &&
         d.aimAngle is number && d.aimAngle >= -7 && d.aimAngle <= 7 &&
-        d.health is number && d.health >= 0 && d.health <= 100 &&
+        d.health is number && d.health >= 0 && d.health <= 150 &&
         d.armor is number && d.armor >= 0 && d.armor <= 100 &&
         d.weaponCode is string && d.weaponCode.size() <= 16 &&
         d.kills is int && d.kills >= 0 && d.kills <= 49 &&
@@ -190,57 +209,98 @@ service cloud.firestore {
         d.updatedAt is timestamp && d.updatedAt <= request.time;
     }
 
-    // --- /users/{userId}: Private player profile (contains email PII) ---
+    // --- /users/{userId}: Player profile (owner + full Admin access) ---
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isOwner(userId) || isAdmin();
 
       allow create: if isValidId(userId) && isOwner(userId) &&
         incoming().keys().hasAll([
-          'userId', 'displayName', 'email', 'level', 'xp', 'coins', 'wins', 'kills',
-          'matchesPlayed', 'totalDamage', 'selectedSkin', 'selectedWeaponSkin',
-          'unlockedSkins', 'unlockedWeaponSkins', 'preferredMode', 'claimedMissions',
+          'userId', 'displayName', 'email', 'shortUid', 'avatarData',
+          'level', 'xp', 'coins', 'gems', 'rankPoints', 'wins', 'kills',
+          'matchesPlayed', 'totalDamage', 'selectedSkin', 'selectedOutfit',
+          'selectedEmote', 'selectedWeaponSkin', 'unlockedSkins', 'unlockedOutfits',
+          'unlockedEmotes', 'unlockedWeaponSkins', 'preferredMode', 'claimedMissions',
           'dailyDateKey', 'dailyKills', 'dailyMatches', 'dailyDamage', 'dailyWins',
-          'dailyTopTen', 'createdAt', 'updatedAt'
+          'dailyTopTen', 'banned', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'displayName', 'email', 'level', 'xp', 'coins', 'wins', 'kills',
-          'matchesPlayed', 'totalDamage', 'selectedSkin', 'selectedWeaponSkin',
-          'unlockedSkins', 'unlockedWeaponSkins', 'preferredMode', 'claimedMissions',
+          'userId', 'displayName', 'email', 'shortUid', 'avatarData',
+          'level', 'xp', 'coins', 'gems', 'rankPoints', 'wins', 'kills',
+          'matchesPlayed', 'totalDamage', 'selectedSkin', 'selectedOutfit',
+          'selectedEmote', 'selectedWeaponSkin', 'unlockedSkins', 'unlockedOutfits',
+          'unlockedEmotes', 'unlockedWeaponSkins', 'preferredMode', 'claimedMissions',
           'dailyDateKey', 'dailyKills', 'dailyMatches', 'dailyDamage', 'dailyWins',
-          'dailyTopTen', 'createdAt', 'updatedAt'
+          'dailyTopTen', 'banned', 'createdAt', 'updatedAt'
         ]) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().level == 1 && incoming().xp == 0 && incoming().coins == 300 &&
+        incoming().gems == 50 && incoming().rankPoints == 1000 &&
+        incoming().banned == false &&
         incoming().wins == 0 && incoming().kills == 0 &&
         incoming().matchesPlayed == 0 && incoming().totalDamage == 0 &&
         incoming().selectedSkin == 'ranger_classic' &&
+        incoming().selectedOutfit == 'outfit_street' &&
+        incoming().selectedEmote == 'emote_salute' &&
         incoming().selectedWeaponSkin == 'std_matte' &&
         (incoming().email == '' || ('email' in request.auth.token && incoming().email == request.auth.token.email));
 
-      allow update: if isSignedIn() && isValidId(userId) && isValidUserProfile(incoming(), userId) && (
-        (
-          isOwner(userId) &&
-          incoming().userId == existing().userId &&
-          incoming().email == existing().email &&
-          incoming().createdAt == existing().createdAt &&
-          isValidUserAction(incoming(), existing())
-        ) ||
-        (isAdmin() && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt)
-      );
+      // Admin full update (verified majedbhuya@gmail.com ONLY)
+      allow update: if isAdmin() && isValidId(userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidUserProfile(incoming(), userId);
 
-      allow delete: if isValidId(userId) && isOwner(userId);
+      // Owner rename (7-day cooldown)
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        existing().get('banned', false) == false &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastNameChangeAt', 'updatedAt']) &&
+        nameCooldownPassed(existing()) &&
+        incoming().displayName is string && incoming().displayName.size() >= 2 && incoming().displayName.size() <= 24 &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      // Owner equip / avatar / mode / uid
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        existing().get('banned', false) == false &&
+        incoming().get('avatarData', '').size() <= 24000 &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        isValidUserEquip(incoming(), existing());
+
+      // Owner purchase (Coins for Characters/Guns, Gems for Outfits/Emotes)
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        existing().get('banned', false) == false &&
+        incoming().coins >= 0 && incoming().get('gems', 0) >= 0 &&
+        isValidSkin(incoming().selectedSkin) &&
+        isValidOutfit(incoming().get('selectedOutfit', 'outfit_street')) &&
+        isValidEmote(incoming().get('selectedEmote', 'emote_salute')) &&
+        isValidWeaponSkin(incoming().selectedWeaponSkin) &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        isValidUserPurchase(incoming(), existing());
+
+      // Owner mission claims & match results
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        existing().get('banned', false) == false &&
+        incoming().userId == existing().userId &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().get('banned', false) == existing().get('banned', false) &&
+        incoming().level is int && incoming().level >= 1 && incoming().level <= 500 &&
+        incoming().get('rankPoints', 1000) is int && incoming().get('rankPoints', 1000) >= 0 && incoming().get('rankPoints', 1000) <= 50000 &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        isValidUserProgression(incoming(), existing());
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
 
       match /match_history/{matchId} {
         allow get: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isAdmin());
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId) && isValidId(matchId) && isOwner(userId) && isValidMatchHistory(incoming());
         allow update: if false;
-        allow delete: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isAdmin());
       }
     }
 
-    // --- /leaderboard/{userId}: Public-to-signed-in non-PII rankings ---
+    // --- /leaderboard/{userId}: Public-to-signed-in rankings ---
     match /leaderboard/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() && resource.data.isPublicLeaderboard == true;
@@ -251,8 +311,9 @@ service cloud.firestore {
           'matchesPlayed', 'selectedSkin', 'isPublicLeaderboard', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'displayName', 'level', 'wins', 'kills',
-          'matchesPlayed', 'selectedSkin', 'isPublicLeaderboard', 'createdAt', 'updatedAt'
+          'userId', 'displayName', 'shortUid', 'avatarData', 'level', 'rankPoints',
+          'wins', 'kills', 'matchesPlayed', 'selectedSkin', 'isPublicLeaderboard',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidLeaderboardEntry(incoming(), userId);
 
@@ -262,11 +323,11 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'level', 'wins', 'kills', 'matchesPlayed',
-            'selectedSkin', 'isPublicLeaderboard', 'updatedAt'
+            'displayName', 'shortUid', 'avatarData', 'level', 'rankPoints', 'wins',
+            'kills', 'matchesPlayed', 'selectedSkin', 'isPublicLeaderboard', 'updatedAt'
           ]) &&
           incoming().wins >= existing().wins && incoming().wins <= existing().wins + 1 &&
-          incoming().kills >= existing().kills && incoming().kills <= existing().kills + 50 &&
+          incoming().kills >= existing().kills && incoming().kills <= existing().kills + 25 &&
           incoming().matchesPlayed >= existing().matchesPlayed && incoming().matchesPlayed <= existing().matchesPlayed + 1 &&
           incoming().level >= existing().level && incoming().level <= existing().level + 5
         ) ||
@@ -276,7 +337,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
-    // --- /match_rooms/{roomId}: Phase 2 Real Online Multiplayer & Friend Rooms ---
+    // --- /match_rooms/{roomId}: BR Rank 20-player rooms ---
     match /match_rooms/{roomId} {
       allow get: if isSignedIn() && isValidId(roomId);
       allow list: if isAdmin() || (
@@ -311,14 +372,12 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt && (
           isAdmin() || (
             existing().status != 'FINISHED' && (
-              // Host controls mode, fillBots, privateRoom, and status transitions
               (
                 request.auth.uid == existing().hostId &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'mode', 'fillBots', 'privateRoom', 'status', 'winnerUid', 'memberUids', 'playerCount', 'updatedAt'
                 ])
               ) ||
-              // Player joins or leaves room
               (
                 incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playerCount', 'updatedAt']) &&
                 incoming().playerCount == incoming().memberUids.size() &&
@@ -327,7 +386,6 @@ service cloud.firestore {
                   (request.auth.uid in existing().memberUids && !(request.auth.uid in incoming().memberUids) && incoming().memberUids.size() == existing().memberUids.size() - 1)
                 )
               ) ||
-              // Any active member can report match completion
               (
                 request.auth.uid in existing().memberUids &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerUid', 'updatedAt']) &&
@@ -339,7 +397,6 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(roomId) && (request.auth.uid == existing().hostId || isAdmin());
 
-      // --- /match_rooms/{roomId}/players/{playerId}: Live player sync state ---
       match /players/{playerId} {
         allow get: if isSignedIn() && isValidId(roomId) && isValidId(playerId);
         allow list: if isSignedIn() && isValidId(roomId) && resource.data.roomId == roomId;
@@ -379,7 +436,6 @@ service cloud.firestore {
       }
     }
 
-    // Legacy /admins collection fully locked: ONLY verified majedbhuya@gmail.com is admin.
     match /admins/{userId} {
       allow read, write: if false;
     }

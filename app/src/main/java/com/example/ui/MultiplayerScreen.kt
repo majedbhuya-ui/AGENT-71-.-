@@ -654,7 +654,7 @@ private fun CreateRoomDialog(
     var mode by remember { mutableStateOf(defaultMode) }
     var privateRoom by remember { mutableStateOf(true) }
     var fillBots by remember { mutableStateOf(true) }
-    var maxPlayers by remember { mutableIntStateOf(8) }
+    var maxPlayers by remember { mutableIntStateOf(20) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -697,8 +697,8 @@ private fun CreateRoomDialog(
                     Text("${strings.mpMaxPlayers}: $maxPlayers", color = ArmorCyan, style = MaterialTheme.typography.labelMedium)
                     Slider(
                         value = maxPlayers.toFloat(),
-                        onValueChange = { maxPlayers = it.toInt().coerceIn(2, 16) },
-                        valueRange = 2f..16f
+                        onValueChange = { maxPlayers = it.toInt().coerceIn(2, 20) },
+                        valueRange = 2f..20f
                     )
                 }
             }

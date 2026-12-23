@@ -1,31 +1,60 @@
 package com.example.game
 
 import androidx.compose.ui.graphics.Color
+import com.example.data.GameCatalog
 import com.example.data.GameMode
 import com.example.data.MatchResultPayload
 import com.example.data.WeaponId
 
 const val WORLD_SIZE = 3400f
-const val PARTICIPANT_COUNT = 50
+const val PARTICIPANT_COUNT = GameCatalog.BR_RANK_PLAYER_COUNT // 20 players in BR Rank
 const val PLAYER_RADIUS = 16f
 
 enum class GamePhase {
     COUNTDOWN,
+    AIRPLANE,
     PLAYING,
     VICTORY,
     ELIMINATED
 }
 
+enum class DropState {
+    ON_PLANE,
+    SKYDIVING,
+    PARACHUTE,
+    LANDED
+}
+
+data class FlightPath(
+    val startX: Float,
+    val startY: Float,
+    val endX: Float,
+    val endY: Float,
+    val angleRad: Float,
+    var progress: Float = 0f // 0f..1f across the island
+) {
+    val planeX: Float get() = startX + (endX - startX) * progress
+    val planeY: Float get() = startY + (endY - startY) * progress
+}
+
+data class CloudPuff(
+    var x: Float,
+    var y: Float,
+    val radius: Float,
+    val speed: Float,
+    val alpha: Float
+)
+
 enum class ZoneType(val labelEn: String, val labelBn: String, val groundColor: Long) {
-    MODERN_CITY("Modern City", "আধুনিক শহর", 0xFF2B3542),
-    SMALL_VILLAGE("Delta Village", "গ্রাম অঞ্চল", 0xFF3E5936),
-    MILITARY_BASE("Military Base", "মিলিটারি বেস", 0xFF3D4339),
-    FOREST("Sundarban Forest", "সুন্দরবন", 0xFF1F422D),
-    WAREHOUSES("Warehouses", "গুদামঘর", 0xFF383C44),
-    OPEN_FIELDS("Open Fields", "খোলা মাঠ", 0xFF4B6632),
-    BEACH("Delta Beach", "সমুদ্র সৈকত", 0xFFC2A36B),
-    INDUSTRIAL("Industrial Area", "শিল্প এলাকা", 0xFF333840),
-    RIVER("Padma River", "পদ্মা নদী", 0xFF0E6470)
+    MODERN_CITY("Clock City", "ক্লক সিটি", 0xFF7D9368),
+    SMALL_VILLAGE("Bimasakti Village", "গ্রাম অঞ্চল", 0xFF6B9C49),
+    MILITARY_BASE("Mill Base", "মিলিটারি বেস", 0xFF839162),
+    FOREST("Peak Forest", "পিক জঙ্গল", 0xFF3E7A38),
+    WAREHOUSES("Factory", "ফ্যাক্টরি", 0xFF7A8772),
+    OPEN_FIELDS("Open Meadows", "খোলা মাঠ", 0xFF69A842),
+    BEACH("Golden Beach", "সমুদ্র সৈকত", 0xFFE6C884),
+    INDUSTRIAL("Shipyard", "শিপইয়ার্ড", 0xFF76827D),
+    RIVER("Padma River", "পদ্মা নদী", 0xFF19A5C7)
 }
 
 data class RectF(
@@ -211,14 +240,23 @@ class Combatant(
     var alive: Boolean = true,
     var kills: Int = 0,
     var damageDealt: Float = 0f,
-    var skinId: String = "ranger_classic",
-    var weaponSkinId: String = "std_matte",
+    var skinId: String = GameCatalog.DEFAULT_SKIN_ID,
+    var outfitId: String = GameCatalog.DEFAULT_OUTFIT_ID,
+    var weaponSkinId: String = GameCatalog.DEFAULT_WEAPON_SKIN_ID,
+    var speedBonus: Float = 0f,
+    var reloadFactor: Float = 1f,
     val isRemoteHuman: Boolean = false,
     val remoteUid: String = "",
     var netTargetX: Float = x,
     var netTargetY: Float = y,
     var netTargetAim: Float = aimAngle,
-    var netLastFireSeq: Long = 0L
+    var netLastFireSeq: Long = 0L,
+    var dropState: DropState = DropState.ON_PLANE,
+    var altitude: Float = 1.0f, // 1.0 = plane altitude, <=0.40 = parachute opens, 0 = landed
+    var jumpAtProgress: Float = 0.5f,
+    var dropTargetX: Float = x,
+    var dropTargetY: Float = y,
+    var parachuteColorHex: Long = 0xFFFF6B00
 ) {
     val slots: Array<WeaponSlot?> = arrayOf(
         WeaponSlot(WeaponId.A71_RIFLE, WeaponId.A71_RIFLE.magSize, 60),
@@ -242,16 +280,21 @@ class Combatant(
     var stepSoundTimer: Float = 0f
     var lastHitById: Int = -1
     var inWater: Boolean = false
+    var emoteTimer: Float = 0f
+    var activeEmoteEmoji: String = ""
     var aiState: BotAiState = BotAiState.MOVE_TO_ZONE
     var aiThinkTimer: Float = 0f
     var aiStrafeDir: Float = 1f
     var aiReactionTimer: Float = 0f
+    var aiBurstTimer: Float = 0f
     var aiTargetX: Float = x
     var aiTargetY: Float = y
     var aiTargetEnemyId: Int = -1
 
     val activeSlot: WeaponSlot
         get() = slots[activeSlotIndex] ?: slots[2] ?: slots[0]!!
+
+    val isGrounded: Boolean get() = dropState == DropState.LANDED
 
     val ammoMultiplier: Float
         get() = when (backpackLevel) {
@@ -336,9 +379,13 @@ data class HudWeaponSlotState(
 
 data class MatchHudSnapshot(
     val phase: GamePhase = GamePhase.COUNTDOWN,
-    val countdownSeconds: Int = 3,
+    val countdownSeconds: Int = 2,
     val mode: GameMode = GameMode.SOLO,
     val aliveCount: Int = PARTICIPANT_COUNT,
+    val onPlaneCount: Int = PARTICIPANT_COUNT,
+    val dropState: DropState = DropState.ON_PLANE,
+    val altitudePercent: Int = 100,
+    val planeProgress: Float = 0f,
     val kills: Int = 0,
     val damageDealt: Int = 0,
     val survivalSeconds: Int = 0,
@@ -367,10 +414,6 @@ data class MatchHudSnapshot(
     val inWater: Boolean = false
 )
 
-/**
- * Phase 2 Multiplayer Hook: Implement this interface with Firestore/WebSocket rooms
- * to stream remote inputs and authoritative world snapshots without rewriting GameEngine.
- */
 interface MatchTransport {
     fun sendInput(moveX: Float, moveY: Float, aimAngle: Float, firing: Boolean)
     fun onMatchEnded(result: MatchResultPayload)

@@ -16,6 +16,7 @@ class GameEngine(
     val mode: GameMode,
     val playerName: String,
     val playerSkinId: String,
+    val playerOutfitId: String = GameCatalog.DEFAULT_OUTFIT_ID,
     val playerWeaponSkinId: String,
     private val soundEngine: SoundEngine,
     private var transport: MatchTransport? = null,
@@ -37,13 +38,16 @@ class GameEngine(
     val killFeed = ArrayDeque<KillFeedEntry>()
     val gunfirePings = mutableListOf<GunfirePing>()
     val safeZone = SafeZoneState()
+    val clouds = mutableListOf<CloudPuff>()
+
+    val flightPath: FlightPath
 
     lateinit var player: Combatant
         private set
 
     var phase: GamePhase = GamePhase.COUNTDOWN
         private set
-    var countdownTimer: Float = 3.0f
+    var countdownTimer: Float = 1.6f
         private set
     var matchElapsed: Float = 0f
         private set
@@ -73,13 +77,38 @@ class GameEngine(
     private var nextLootId: Int = 5000
 
     init {
+        // Generate randomized cross-island airplane flight path (edge to opposite edge)
+        flightPath = createFlightPath()
+        // Fluffy drifting clouds visible while flying and parachuting
+        repeat(18) {
+            clouds += CloudPuff(
+                x = rng.nextFloat() * WORLD_SIZE,
+                y = rng.nextFloat() * WORLD_SIZE,
+                radius = 90f + rng.nextFloat() * 110f,
+                speed = 18f + rng.nextFloat() * 22f,
+                alpha = 0.25f + rng.nextFloat() * 0.22f
+            )
+        }
         val (loot, crates) = MapGenerator.generateLoot(worldMap, mapSeed + 99L)
         lootItems += loot
         supplyCrates += crates
         spawnParticipants()
         initSafeZone()
-        cameraX = player.x
-        cameraY = player.y
+        cameraX = flightPath.planeX
+        cameraY = flightPath.planeY
+    }
+
+    private fun createFlightPath(): FlightPath {
+        val side = rng.nextInt(4)
+        val margin = 120f
+        val (sx, sy, ex, ey) = when (side) {
+            0 -> listOf(margin, 420f + rng.nextFloat() * (WORLD_SIZE - 1200f), WORLD_SIZE - margin, 420f + rng.nextFloat() * (WORLD_SIZE - 1200f))
+            1 -> listOf(WORLD_SIZE - margin, 420f + rng.nextFloat() * (WORLD_SIZE - 1200f), margin, 420f + rng.nextFloat() * (WORLD_SIZE - 1200f))
+            2 -> listOf(380f + rng.nextFloat() * (WORLD_SIZE - 760f), margin, 380f + rng.nextFloat() * (WORLD_SIZE - 760f), WORLD_SIZE - 420f)
+            else -> listOf(380f + rng.nextFloat() * (WORLD_SIZE - 760f), WORLD_SIZE - 420f, 380f + rng.nextFloat() * (WORLD_SIZE - 760f), margin)
+        }
+        val angle = atan2(ey - sy, ex - sx)
+        return FlightPath(sx, sy, ex, ey, angle, progress = 0f)
     }
 
     fun attachTransport(newTransport: MatchTransport) {
@@ -92,7 +121,7 @@ class GameEngine(
 
     private fun initSafeZone() {
         val offsetAngle = rng.nextFloat() * 6.283f
-        val offsetDist = 280f + rng.nextFloat() * 400f
+        val offsetDist = 260f + rng.nextFloat() * 380f
         val targetX = (WORLD_SIZE * 0.5f + cos(offsetAngle) * offsetDist).coerceIn(720f, WORLD_SIZE - 720f)
         val targetY = (WORLD_SIZE * 0.5f + sin(offsetAngle) * offsetDist).coerceIn(720f, WORLD_SIZE - 900f)
         safeZone.phase = 1
@@ -105,54 +134,50 @@ class GameEngine(
         safeZone.nextCenterX = targetX
         safeZone.nextCenterY = targetY
         safeZone.nextRadius = WORLD_SIZE * 0.42f
-        safeZone.timer = 24f
+        safeZone.timer = 26f
         safeZone.shrinking = false
         safeZone.damagePerSec = 2.0f
     }
 
     private fun spawnParticipants() {
-        val botNames = listOf(
-            "Tiger", "Padma", "Hawk", "Meghna", "Scorpion", "Viper", "Delta", "Ranger",
-            "Ghost", "Shadow", "Cobra", "Falcon", "Hunter", "Storm", "Wolf", "Blade",
-            "Kite", "Sundar", "Dhaka", "Breeze", "Monsoon", "Titan", "Nova", "Rook",
-            "Mantis", "Jackal", "Pulse", "Spectre", "Orion", "Lynx", "Apex", "Raptor"
-        )
+        val humanGamerNames = listOf(
+            "Rafiq_BD", "TanvirYT", "Nusrat71", "SajidOP", "FarhanFF", "MehediPro",
+            "Arif_King", "TasnimX", "RakibGaming", "Riya_Queen", "Shuvo99", "ImranBoss",
+            "LamiaBD", "Nayem_OP", "Zarif71", "SadikFF", "Tania_YT", "FahimX",
+            "HasibPro", "Kawsar_BD", "Ashik71", "Mim_Star", "JubayerFF", "RashedOP",
+            "Siam_BD", "TamimFF", "Mahi_YT", "Shanto71"
+        ).shuffled(rng)
+
         val skinPool = GameCatalog.agentSkins.map { it.id }
+        val outfitPool = GameCatalog.outfits.map { it.id }
+        val chuteColors = listOf(0xFFFF6B00, 0xFF2563EB, 0xFF10B981, 0xFFDC2626, 0xFFF59E0B, 0xFF7C3AED, 0xFF06B6D4)
 
-        // Spawn player near a rich central landmark (never inside water/buildings)
         val myRosterEntry = remoteRoster.firstOrNull { myUid.isNotEmpty() && it.playerId == myUid }
-        val localTeamId = myRosterEntry?.teamId?.toInt()?.coerceIn(1, 16) ?: 1
-        val rosterIndex = if (myRosterEntry != null) remoteRoster.indexOf(myRosterEntry).coerceAtLeast(0) else 0
+        val localTeamId = myRosterEntry?.teamId?.toInt()?.coerceIn(1, 20) ?: 1
+        val mySkinDef = GameCatalog.skinById(playerSkinId)
 
-        val spawnAnchors = listOf(
-            Pair(WORLD_SIZE * 0.50f, WORLD_SIZE * 0.30f),
-            Pair(WORLD_SIZE * 0.36f, WORLD_SIZE * 0.28f),
-            Pair(WORLD_SIZE * 0.64f, WORLD_SIZE * 0.28f),
-            Pair(WORLD_SIZE * 0.34f, WORLD_SIZE * 0.62f),
-            Pair(WORLD_SIZE * 0.66f, WORLD_SIZE * 0.62f),
-            Pair(WORLD_SIZE * 0.50f, WORLD_SIZE * 0.68f),
-            Pair(WORLD_SIZE * 0.26f, WORLD_SIZE * 0.42f),
-            Pair(WORLD_SIZE * 0.74f, WORLD_SIZE * 0.42f)
-        )
-        val localAnchor = spawnAnchors[rosterIndex % spawnAnchors.size]
-        val (px, py) = findSafeSpawn(
-            prefX = localAnchor.first + (rng.nextFloat() * 120f - 60f),
-            prefY = localAnchor.second + (rng.nextFloat() * 120f - 60f)
-        )
         player = Combatant(
             id = 1,
             name = playerName,
             isPlayer = true,
             isBot = false,
             teamId = localTeamId,
-            x = px,
-            y = py,
-            aimAngle = 0f,
+            x = flightPath.planeX,
+            y = flightPath.planeY,
+            aimAngle = flightPath.angleRad,
+            health = 100f + mySkinDef.bonusHp,
+            maxHealth = 100f + mySkinDef.bonusHp,
             medkits = 2,
-            armor = 25f,
-            armorTier = 1,
+            armor = 20f + mySkinDef.starterArmor,
+            armorTier = if (mySkinDef.starterArmor >= 20f) 2 else 1,
             skinId = playerSkinId,
-            weaponSkinId = playerWeaponSkinId
+            outfitId = playerOutfitId,
+            weaponSkinId = playerWeaponSkinId,
+            speedBonus = mySkinDef.speedBonus,
+            reloadFactor = mySkinDef.reloadFactor,
+            dropState = DropState.ON_PLANE,
+            altitude = 1.0f,
+            parachuteColorHex = 0xFFFFB800
         )
         player.slots[0] = WeaponSlot(WeaponId.A71_RIFLE, WeaponId.A71_RIFLE.magSize, 60)
         player.slots[1] = WeaponSlot(WeaponId.BENGAL_SMG, WeaponId.BENGAL_SMG.magSize, 72)
@@ -161,34 +186,33 @@ class GameEngine(
 
         var nextId = 2
 
-        // Spawn live online human players from room roster (excluding local player)
+        // Live online human players in the same 20-player BR Rank match
         val isOnlineMatch = remoteRoster.isNotEmpty()
         remoteRoster.forEachIndexed { idx, rp ->
             if (myUid.isNotEmpty() && rp.playerId == myUid) return@forEachIndexed
-            val anchor = spawnAnchors[idx % spawnAnchors.size]
-            val (rx, ry) = findSafeSpawn(
-                prefX = anchor.first + (idx % 3 - 1) * 40f,
-                prefY = anchor.second + (idx % 2) * 35f
-            )
             val remote = Combatant(
                 id = nextId++,
-                name = rp.displayName.ifBlank { "Agent" },
+                name = rp.displayName.ifBlank { "Player" },
                 isPlayer = false,
                 isBot = false,
                 isRemoteHuman = true,
                 remoteUid = rp.playerId,
-                teamId = rp.teamId.toInt().coerceIn(1, 16),
-                x = rx,
-                y = ry,
+                teamId = rp.teamId.toInt().coerceIn(1, 20),
+                x = rp.x.toFloat().coerceIn(80f, WORLD_SIZE - 80f),
+                y = rp.y.toFloat().coerceIn(80f, WORLD_SIZE - 160f),
                 aimAngle = rp.aimAngle.toFloat(),
                 armor = rp.armor.toFloat().coerceIn(0f, 100f),
                 armorTier = if (rp.armor >= 70.0) 3 else if (rp.armor >= 45.0) 2 else 1,
                 skinId = rp.skinId,
+                outfitId = outfitPool[idx % outfitPool.size],
                 weaponSkinId = rp.weaponSkinId,
-                netTargetX = rx,
-                netTargetY = ry,
+                netTargetX = rp.x.toFloat(),
+                netTargetY = rp.y.toFloat(),
                 netTargetAim = rp.aimAngle.toFloat(),
-                netLastFireSeq = rp.fireSeq
+                netLastFireSeq = rp.fireSeq,
+                dropState = DropState.LANDED,
+                altitude = 0f,
+                parachuteColorHex = chuteColors[idx % chuteColors.size]
             )
             remote.slots[0] = WeaponSlot(WeaponId.A71_RIFLE, WeaponId.A71_RIFLE.magSize, 90)
             remote.slots[1] = WeaponSlot(WeaponId.BENGAL_SMG, WeaponId.BENGAL_SMG.magSize, 72)
@@ -196,76 +220,66 @@ class GameEngine(
             combatants += remote
         }
 
-        if (!fillWithBots && isOnlineMatch) {
-            return
-        }
+        if (!fillWithBots && isOnlineMatch) return
 
-        // Add AI teammates for offline DUO / SQUAD clearly marked [BOT]
-        val existingAllyCount = combatants.count { it.teamId == localTeamId }
-        val teammateCount = (mode.teamSize - existingAllyCount).coerceAtLeast(0)
-        repeat(teammateCount) { idx ->
-            val (tx, ty) = findSafeSpawn(px + (idx + 1) * 58f, py + 28f * (if (idx % 2 == 0) 1 else -1))
-            val ally = Combatant(
-                id = nextId++,
-                name = "[BOT] Ally_${idx + 1}",
-                isPlayer = false,
-                isBot = true,
-                teamId = localTeamId,
-                x = tx,
-                y = ty,
-                armor = 25f,
-                armorTier = 1,
-                skinId = skinPool.random(rng)
-            )
-            ally.slots[0] = WeaponSlot(WeaponId.A71_RIFLE, WeaponId.A71_RIFLE.magSize, 90)
-            combatants += ally
-        }
-
-        // Fill remaining slots up to 50 total combatants (or fewer in compact online rooms)
-        val targetTotal = if (isOnlineMatch) PARTICIPANT_COUNT.coerceAtLeast(combatants.size) else PARTICIPANT_COUNT
+        // Fill remaining slots up to EXACTLY 20 BR Rank players with human-like bots
         var teamCounter = (combatants.maxOfOrNull { it.teamId } ?: 1) + 1
-        var squadFill = 0
-        while (combatants.size < targetTotal) {
-            val sx = rng.nextFloat() * (WORLD_SIZE - 420f) + 210f
-            val sy = rng.nextFloat() * (WORLD_SIZE - 560f) + 180f
-            val (bx, by) = findSafeSpawn(sx, sy)
-            val distToPlayer = dist(bx, by, px, py)
-            if (distToPlayer < 260f) continue
+        var nameIdx = 0
+        while (combatants.size < PARTICIPANT_COUNT) {
+            val botName = humanGamerNames[nameIdx % humanGamerNames.size]
+            nameIdx++
+            val botSkinId = skinPool.random(rng)
+            val botSkinDef = GameCatalog.skinById(botSkinId)
+            val poi = worldMap.buildings.randomOrNull(rng)
+            val prefX = poi?.rect?.centerX ?: (rng.nextFloat() * (WORLD_SIZE - 420f) + 210f)
+            val prefY = poi?.rect?.centerY ?: (rng.nextFloat() * (WORLD_SIZE - 560f) + 180f)
+            val (tx, ty) = findSafeSpawn(
+                prefX + rng.nextFloat() * 180f - 90f,
+                prefY + rng.nextFloat() * 180f - 90f
+            )
+            // Spread jump timings nicely across the flight path so everyone lands in different places!
+            val jumpProg = (0.08f + (nameIdx.toFloat() / PARTICIPANT_COUNT) * 0.80f + (rng.nextFloat() * 0.08f - 0.04f))
+                .coerceIn(0.06f, 0.92f)
 
-            val label = "[BOT] ${botNames[(nextId + rng.nextInt(botNames.size)) % botNames.size]}_${rng.nextInt(10, 99)}"
             val bot = Combatant(
                 id = nextId++,
-                name = label,
+                name = botName,
                 isPlayer = false,
                 isBot = true,
-                teamId = teamCounter,
-                x = bx,
-                y = by,
-                armor = if (rng.nextFloat() < 0.35f) 30f else 0f,
-                armorTier = if (rng.nextFloat() < 0.35f) 1 else 0,
-                skinId = skinPool.random(rng)
+                teamId = teamCounter++,
+                x = flightPath.planeX,
+                y = flightPath.planeY,
+                aimAngle = flightPath.angleRad,
+                health = 100f + botSkinDef.bonusHp * 0.5f,
+                maxHealth = 100f + botSkinDef.bonusHp * 0.5f,
+                armor = if (rng.nextFloat() < 0.45f) 30f else 0f,
+                armorTier = if (rng.nextFloat() < 0.45f) 1 else 0,
+                skinId = botSkinId,
+                outfitId = outfitPool.random(rng),
+                speedBonus = botSkinDef.speedBonus * 0.7f,
+                reloadFactor = botSkinDef.reloadFactor,
+                dropState = DropState.ON_PLANE,
+                altitude = 1.0f,
+                jumpAtProgress = jumpProg,
+                dropTargetX = tx,
+                dropTargetY = ty,
+                parachuteColorHex = chuteColors[rng.nextInt(chuteColors.size)]
             )
             val starterWeapon = listOf(WeaponId.A71_RIFLE, WeaponId.BENGAL_SMG, WeaponId.SUNDARBAN_SHOTGUN, WeaponId.DELTA_PISTOL).random(rng)
             bot.slots[0] = WeaponSlot(starterWeapon, starterWeapon.magSize, starterWeapon.magSize * 3)
             combatants += bot
-
-            squadFill++
-            if (squadFill >= mode.teamSize) {
-                squadFill = 0
-                teamCounter++
-            }
         }
     }
 
     private fun findSafeSpawn(prefX: Float, prefY: Float): Pair<Float, Float> {
         var x = prefX.coerceIn(160f, WORLD_SIZE - 160f)
         var y = prefY.coerceIn(160f, WORLD_SIZE - 340f)
-        repeat(16) {
+        repeat(18) {
             if (!worldMap.isInWater(x, y) && !worldMap.isInOcean(y) && !isInsideBuildingWall(x, y)) {
                 return x to y
             }
-            x = (x + rng.nextFloat() * 160f - 80f).coerceIn(160f, WORLD_SIZE - 160f)
-            y = (y + rng.nextFloat() * 160f - 80f).coerceIn(160f, WORLD_SIZE - 340f)
+            x = (x + rng.nextFloat() * 180f - 90f).coerceIn(160f, WORLD_SIZE - 160f)
+            y = (y + rng.nextFloat() * 180f - 90f).coerceIn(160f, WORLD_SIZE - 340f)
         }
         return x to (WORLD_SIZE * 0.25f)
     }
@@ -275,10 +289,27 @@ class GameEngine(
             worldMap.obstacles.any { dist(it.x, it.y, x, y) < it.radius + PLAYER_RADIUS + 6f }
     }
 
+    fun triggerJump() {
+        if (player.dropState != DropState.ON_PLANE) return
+        player.dropState = DropState.SKYDIVING
+        player.x = flightPath.planeX
+        player.y = flightPath.planeY
+        player.altitude = 1.0f
+        phase = GamePhase.PLAYING
+        soundEngine.playDash()
+        spawnBurst(player.x, player.y, Color(0xFFFFFFFF), 10)
+    }
+
     fun step(rawDt: Float) {
         if (paused) return
         val dt = rawDt.coerceIn(0.001f, 0.05f)
         worldTime += dt
+
+        // Drift clouds smoothly across the island
+        for (cl in clouds) {
+            cl.x += cl.speed * dt
+            if (cl.x - cl.radius > WORLD_SIZE + 200f) cl.x = -cl.radius - 100f
+        }
 
         if (screenShake > 0f) screenShake = (screenShake - dt * 28f).coerceAtLeast(0f)
         if (hitMarkerTimer > 0f) hitMarkerTimer = (hitMarkerTimer - dt).coerceAtLeast(0f)
@@ -287,7 +318,7 @@ class GameEngine(
             GamePhase.COUNTDOWN -> {
                 countdownTimer -= dt
                 if (countdownTimer <= 0f) {
-                    phase = GamePhase.PLAYING
+                    phase = GamePhase.AIRPLANE
                     soundEngine.playUiClick()
                 }
                 return
@@ -297,16 +328,52 @@ class GameEngine(
                 updateDamageNumbers(dt)
                 return
             }
-            GamePhase.PLAYING -> Unit
+            GamePhase.AIRPLANE, GamePhase.PLAYING -> Unit
+        }
+
+        // Advance C-130 airplane steadily across the island (~20 seconds full crossing)
+        if (flightPath.progress < 1.05f) {
+            flightPath.progress = (flightPath.progress + dt * 0.05f).coerceAtMost(1.06f)
+        }
+
+        // Auto-jump player when plane reaches the far edge of the map!
+        if (player.dropState == DropState.ON_PLANE) {
+            player.x = flightPath.planeX
+            player.y = flightPath.planeY
+            player.aimAngle = flightPath.angleRad
+            if (flightPath.progress >= 0.96f) {
+                triggerJump()
+            }
         }
 
         matchElapsed += dt
-        updateSafeZone(dt)
+        if (phase == GamePhase.PLAYING) {
+            updateSafeZone(dt)
+        }
 
         // Update all combatants
         for (c in combatants) {
             if (!c.alive) continue
             updateCombatantTimers(c, dt)
+
+            // Handle Airplane -> Skydiving -> Parachute -> Landed states
+            if (c.dropState == DropState.ON_PLANE) {
+                c.x = flightPath.planeX
+                c.y = flightPath.planeY
+                c.aimAngle = flightPath.angleRad
+                if (c.isBot && flightPath.progress >= c.jumpAtProgress) {
+                    c.dropState = DropState.SKYDIVING
+                    c.x = flightPath.planeX + (rng.nextFloat() * 40f - 20f)
+                    c.y = flightPath.planeY + (rng.nextFloat() * 40f - 20f)
+                    c.altitude = 1.0f
+                }
+                continue
+            }
+
+            if (c.dropState == DropState.SKYDIVING || c.dropState == DropState.PARACHUTE) {
+                stepAirborne(c, dt)
+                continue
+            }
 
             if (c.isPlayer) {
                 val sens = joystickSensitivity.coerceIn(0.6f, 1.5f)
@@ -327,7 +394,6 @@ class GameEngine(
                 autoCollectPassiveAmmo(c)
                 transport?.sendInput(nmX, nmY, c.aimAngle, inputFiring)
             } else if (c.isRemoteHuman) {
-                // Smoothly interpolate live remote human player pose from Firestore snapshots
                 val prevX = c.x
                 val prevY = c.y
                 val lerp = (dt * 14f).coerceIn(0f, 1f)
@@ -350,7 +416,6 @@ class GameEngine(
                 botTryPickupLoot(c)
             }
 
-            // Safe zone damage check (remote players report authoritative own health)
             if (!c.isRemoteHuman && dist(c.x, c.y, safeZone.centerX, safeZone.centerY) > safeZone.radius) {
                 applyDamage(c, safeZone.damagePerSec * dt, attacker = null, ignoreArmor = true, showNumber = false)
             }
@@ -361,15 +426,67 @@ class GameEngine(
         updateDamageNumbers(dt)
         updatePings(dt)
 
-        // Smooth camera tracking slightly ahead of aim direction
-        val lookAheadX = if (inputHasAim) cos(player.aimAngle) * 44f else 0f
-        val lookAheadY = if (inputHasAim) sin(player.aimAngle) * 44f else 0f
-        val targetCamX = player.x + lookAheadX
-        val targetCamY = player.y + lookAheadY
+        // Smooth camera tracking (plane -> skydiver -> ground lookahead)
+        val targetCamX: Float
+        val targetCamY: Float
+        if (player.dropState == DropState.ON_PLANE) {
+            targetCamX = flightPath.planeX
+            targetCamY = flightPath.planeY
+        } else {
+            val lookAheadX = if (inputHasAim && player.isGrounded) cos(player.aimAngle) * 44f else 0f
+            val lookAheadY = if (inputHasAim && player.isGrounded) sin(player.aimAngle) * 44f else 0f
+            targetCamX = player.x + lookAheadX
+            targetCamY = player.y + lookAheadY
+        }
         cameraX += (targetCamX - cameraX) * (dt * 8.5f).coerceAtMost(1f)
         cameraY += (targetCamY - cameraY) * (dt * 8.5f).coerceAtMost(1f)
 
         checkMatchEnd()
+    }
+
+    private fun stepAirborne(c: Combatant, dt: Float) {
+        val isChute = c.dropState == DropState.PARACHUTE
+        val descentRate = if (isChute) 0.095f else 0.145f
+        c.altitude = (c.altitude - descentRate * dt).coerceAtLeast(0f)
+
+        val glideSpeed = if (isChute) 245f else 390f
+        if (c.isPlayer) {
+            val mx = inputMoveX.coerceIn(-1f, 1f)
+            val my = inputMoveY.coerceIn(-1f, 1f)
+            c.x = (c.x + mx * glideSpeed * dt).coerceIn(100f, WORLD_SIZE - 100f)
+            c.y = (c.y + my * glideSpeed * dt).coerceIn(100f, WORLD_SIZE - 180f)
+            if (absFloat(mx) + absFloat(my) > 0.12f) {
+                c.aimAngle = atan2(my, mx)
+            }
+        } else {
+            // Bots glide directly toward their chosen POI / house!
+            val dx = c.dropTargetX - c.x
+            val dy = c.dropTargetY - c.y
+            val d = sqrt(dx * dx + dy * dy)
+            if (d > 14f) {
+                val step = minOf(glideSpeed * dt, d)
+                c.x = (c.x + (dx / d) * step).coerceIn(100f, WORLD_SIZE - 100f)
+                c.y = (c.y + (dy / d) * step).coerceIn(100f, WORLD_SIZE - 180f)
+                c.aimAngle = atan2(dy, dx)
+            }
+        }
+
+        // Open parachute automatically near the ground!
+        if (c.dropState == DropState.SKYDIVING && c.altitude <= 0.42f) {
+            c.dropState = DropState.PARACHUTE
+            if (c.isPlayer) soundEngine.playDash()
+        }
+
+        // Touchdown!
+        if (c.altitude <= 0f) {
+            c.dropState = DropState.LANDED
+            c.altitude = 0f
+            val (lx, ly) = findSafeSpawn(c.x, c.y)
+            c.x = lx
+            c.y = ly
+            spawnBurst(c.x, c.y, Color(0xFFE6C884), 10)
+            if (c.isPlayer) soundEngine.playStep()
+        }
     }
 
     fun applyRemotePlayers(states: List<com.example.data.RoomPlayerState>, localUid: String) {
@@ -387,7 +504,6 @@ class GameEngine(
             remote.armor = rp.armor.toFloat().coerceIn(0f, 100f)
             remote.kills = rp.kills.toInt().coerceAtLeast(remote.kills)
 
-            // Sync active weapon visual slot
             val slotIdx = when (rp.weaponCode.uppercase()) {
                 "SMG" -> 1
                 "PISTOL", "SIDEARM" -> 2
@@ -395,7 +511,6 @@ class GameEngine(
             }
             if (remote.slots[slotIdx] != null) remote.activeSlotIndex = slotIdx
 
-            // Trigger visual muzzle flash, tracer & distant shot SFX on new remote shot
             if (rp.fireSeq > remote.netLastFireSeq && rp.alive) {
                 remote.netLastFireSeq = rp.fireSeq
                 val w = remote.activeSlot.weapon
@@ -427,7 +542,6 @@ class GameEngine(
                 }
             }
 
-            // Flip remote player to eliminated if they died on their device
             if (prevAlive && !rp.alive) {
                 remote.alive = false
                 remote.health = 0f
@@ -460,6 +574,7 @@ class GameEngine(
         if (c.muzzleFlashTimer > 0f) c.muzzleFlashTimer = (c.muzzleFlashTimer - dt).coerceAtLeast(0f)
         if (c.hitFlashTimer > 0f) c.hitFlashTimer = (c.hitFlashTimer - dt).coerceAtLeast(0f)
         if (c.recoilOffset > 0f) c.recoilOffset = (c.recoilOffset - dt * 24f).coerceAtLeast(0f)
+        if (c.emoteTimer > 0f) c.emoteTimer = (c.emoteTimer - dt).coerceAtLeast(0f)
 
         if (c.isReloading) {
             c.reloadTimer -= dt
@@ -483,9 +598,9 @@ class GameEngine(
 
     private fun moveCombatant(c: Combatant, moveX: Float, moveY: Float, dt: Float) {
         c.inWater = worldMap.isInWater(c.x, c.y)
-        val baseSpeed = if (c.isHealing) 82f else 212f
+        val baseSpeed = (if (c.isHealing) 84f else 218f) * (1f + c.speedBonus)
         val waterFactor = if (c.inWater) 0.56f else 1.0f
-        val speed = if (c.dashTimer > 0f) 520f else baseSpeed * waterFactor
+        val speed = if (c.dashTimer > 0f) 540f else baseSpeed * waterFactor
 
         val dx = if (c.dashTimer > 0f) c.dashDirX * speed * dt else moveX * speed * dt
         val dy = if (c.dashTimer > 0f) c.dashDirY * speed * dt else moveY * speed * dt
@@ -505,9 +620,8 @@ class GameEngine(
             }
         }
 
-        // Slide collision resolution
-        var nx = (c.x + dx).coerceIn(48f, WORLD_SIZE - 48f)
-        var ny = (c.y + dy).coerceIn(48f, WORLD_SIZE - 130f)
+        val nx = (c.x + dx).coerceIn(48f, WORLD_SIZE - 48f)
+        val ny = (c.y + dy).coerceIn(48f, WORLD_SIZE - 130f)
 
         val resolved = resolveWorldCollisions(nx, ny, PLAYER_RADIUS)
         c.x = resolved.first
@@ -518,7 +632,6 @@ class GameEngine(
         var cx = x
         var cy = y
 
-        // Building wall segments
         for (b in worldMap.buildings) {
             if (cx < b.rect.left - r - 8f || cx > b.rect.right + r + 8f ||
                 cy < b.rect.top - r - 8f || cy > b.rect.bottom + r + 8f
@@ -530,7 +643,6 @@ class GameEngine(
             }
         }
 
-        // Obstacles (trees, rocks, tanks, containers)
         for (obs in worldMap.obstacles) {
             if (obs.isRect) {
                 val rect = RectF(obs.x - obs.halfW, obs.y - obs.halfH, obs.x + obs.halfW, obs.y + obs.halfH)
@@ -580,14 +692,13 @@ class GameEngine(
     }
 
     private fun tryFire(shooter: Combatant) {
-        if (shooter.fireCooldown > 0f || shooter.isReloading || !shooter.alive) return
+        if (shooter.fireCooldown > 0f || shooter.isReloading || !shooter.alive || !shooter.isGrounded) return
         val slot = shooter.activeSlot
         if (slot.magAmmo <= 0) {
             if (slot.reserveAmmo > 0) triggerReload(shooter)
             return
         }
 
-        // Firing cancels healing
         if (shooter.isHealing) shooter.isHealing = false
 
         val w = slot.weapon
@@ -659,7 +770,6 @@ class GameEngine(
                 continue
             }
 
-            // Building wall hit
             var hitSolid = false
             for (b in worldMap.buildings) {
                 if (p.x in (b.rect.left - 4f)..(b.rect.right + 4f) &&
@@ -692,11 +802,10 @@ class GameEngine(
                 continue
             }
 
-            // Combatant hit
             var hitTarget = false
             for (c in combatants) {
-                if (!c.alive || c.id == p.ownerId || c.teamId == p.ownerTeamId) continue
-                if (c.dashTimer > 0.08f) continue // Brief dash dodge window
+                if (!c.alive || !c.isGrounded || c.id == p.ownerId || c.teamId == p.ownerTeamId) continue
+                if (c.dashTimer > 0.08f) continue
                 if (dist(p.x, p.y, c.x, c.y) <= PLAYER_RADIUS + 4f) {
                     val attacker = combatants.firstOrNull { it.id == p.ownerId }
                     applyDamage(c, p.damage, attacker, ignoreArmor = false, showNumber = attacker?.isPlayer == true || c.isPlayer)
@@ -745,7 +854,7 @@ class GameEngine(
         }
 
         if (showNumber && rawDamage >= 1f) {
-            val numColor = if (victim.armor > 0f && !ignoreArmor) Color(0xFF38BDF8) else Color(0xFFFFB800)
+            val numColor = if (victim.armor > 0f && !ignoreArmor) Color(0xFF38BDF8) else Color(0xFFFFD54F)
             damageNumbers += DamageNumber(
                 x = victim.x + (rng.nextFloat() * 18f - 9f),
                 y = victim.y - 20f,
@@ -759,7 +868,6 @@ class GameEngine(
         if (victim.health <= 0f) {
             victim.alive = false
             spawnBurst(victim.x, victim.y, Color(0xFFFF6B00), 16)
-            // Drop loot crate / gear on elimination
             lootItems += LootItem(nextLootId++, victim.x - 10f, victim.y, LootKind.MEDKIT)
             lootItems += LootItem(nextLootId++, victim.x + 14f, victim.y + 8f, LootKind.AMMO, amount = 30)
 
@@ -856,12 +964,27 @@ class GameEngine(
         if (computedResult != null) return
         val survivalSec = matchElapsed.toInt().coerceAtLeast(1)
         val placementBonusCoins = when (finalRank) {
-            1 -> 280
-            in 2..5 -> 160
-            in 6..10 -> 100
-            in 11..25 -> 55
-            else -> 25
+            1 -> 260
+            in 2..3 -> 160
+            in 4..6 -> 100
+            in 7..12 -> 60
+            else -> 30
         }
+        val gemsEarned = when (finalRank) {
+            1 -> 25 + player.kills * 2
+            in 2..3 -> 15 + player.kills
+            in 4..6 -> 8
+            else -> 3
+        }.coerceIn(0, 80)
+        val rpDelta = when (finalRank) {
+            1 -> 45 + player.kills * 5
+            in 2..3 -> 28 + player.kills * 4
+            in 4..6 -> 15 + player.kills * 3
+            in 7..10 -> 6 + player.kills * 2
+            in 11..15 -> -6 + player.kills * 2
+            else -> -18 + player.kills
+        }.coerceIn(-40, 100)
+
         val coins = (placementBonusCoins + player.kills * 35).coerceIn(10, 1800)
         val xp = (placementBonusCoins + player.kills * 50 + (survivalSec / 5)).coerceIn(25, 2400)
         val result = MatchResultPayload(
@@ -871,6 +994,8 @@ class GameEngine(
             damage = player.damageDealt.toInt().coerceIn(0, 50000),
             survivalSeconds = survivalSec.coerceIn(0, 3600),
             coinsEarned = coins,
+            gemsEarned = gemsEarned,
+            rpDelta = rpDelta,
             xpEarned = xp
         )
         computedResult = result
@@ -879,7 +1004,7 @@ class GameEngine(
 
     // --- PLAYER ACTIONS ---
     fun switchWeaponSlot(slotIndex: Int) {
-        if (slotIndex !in 0..2 || !player.alive) return
+        if (slotIndex !in 0..2 || !player.alive || !player.isGrounded) return
         if (player.slots[slotIndex] == null) return
         if (player.activeSlotIndex != slotIndex) {
             player.activeSlotIndex = slotIndex
@@ -888,12 +1013,21 @@ class GameEngine(
         }
     }
 
+    fun triggerEmote(emoteId: String) {
+        if (!player.alive || !player.isGrounded) return
+        val em = GameCatalog.emoteById(emoteId)
+        player.activeEmoteEmoji = em.emoji
+        player.emoteTimer = 2.6f
+        spawnBurst(player.x, player.y, em.accentColor, 8)
+        soundEngine.playUiClick()
+    }
+
     fun triggerReload(c: Combatant = player) {
-        if (!c.alive || c.isReloading) return
+        if (!c.alive || !c.isGrounded || c.isReloading) return
         val slot = c.activeSlot
         if (slot.magAmmo >= slot.weapon.magSize || slot.reserveAmmo <= 0) return
         c.isReloading = true
-        c.reloadTimer = slot.weapon.reloadSeconds
+        c.reloadTimer = slot.weapon.reloadSeconds * c.reloadFactor
         c.isHealing = false
         if (c.isPlayer) soundEngine.playReload()
     }
@@ -908,7 +1042,7 @@ class GameEngine(
     }
 
     fun triggerHeal(c: Combatant = player) {
-        if (!c.alive || c.isHealing || c.medkits <= 0 || c.health >= c.maxHealth) return
+        if (!c.alive || !c.isGrounded || c.isHealing || c.medkits <= 0 || c.health >= c.maxHealth) return
         c.isHealing = true
         c.healTimer = 2.6f
         c.isReloading = false
@@ -916,7 +1050,7 @@ class GameEngine(
     }
 
     fun triggerDash() {
-        if (!player.alive || player.dashCooldown > 0f || player.dashTimer > 0f) return
+        if (!player.alive || !player.isGrounded || player.dashCooldown > 0f || player.dashTimer > 0f) return
         val mx = inputMoveX
         val my = inputMoveY
         val len = sqrt(mx * mx + my * my)
@@ -934,8 +1068,7 @@ class GameEngine(
     }
 
     fun tryManualPickup() {
-        if (!player.alive) return
-        // Check supply crates first
+        if (!player.alive || !player.isGrounded) return
         val crate = supplyCrates.firstOrNull { !it.opened && dist(player.x, player.y, it.x, it.y) < 62f }
         if (crate != null) {
             crate.opened = true
@@ -1013,6 +1146,7 @@ class GameEngine(
     }
 
     private fun nearbyLootPrompt(): String? {
+        if (!player.isGrounded) return null
         val nearCrate = supplyCrates.firstOrNull { !it.opened && dist(player.x, player.y, it.x, it.y) < 62f }
         if (nearCrate != null) return "CRATE"
         val item = lootItems.firstOrNull { !it.collected && dist(player.x, player.y, it.x, it.y) < 58f } ?: return null
@@ -1079,10 +1213,11 @@ class GameEngine(
 
     fun buildHudSnapshot(fps: Int): MatchHudSnapshot {
         val aliveCount = combatants.count { it.alive }
+        val onPlaneCount = combatants.count { it.alive && it.dropState == DropState.ON_PLANE }
         val distZone = dist(player.x, player.y, safeZone.centerX, safeZone.centerY)
         val activeSlotObj = player.activeSlot
         val reloadFrac = if (player.isReloading) {
-            (1f - (player.reloadTimer / activeSlotObj.weapon.reloadSeconds)).coerceIn(0f, 1f)
+            (1f - (player.reloadTimer / (activeSlotObj.weapon.reloadSeconds * player.reloadFactor))).coerceIn(0f, 1f)
         } else 0f
         val healFrac = if (player.isHealing) {
             (1f - (player.healTimer / 2.6f)).coerceIn(0f, 1f)
@@ -1093,6 +1228,10 @@ class GameEngine(
             countdownSeconds = kotlin.math.ceil(countdownTimer.toDouble()).toInt().coerceAtLeast(1),
             mode = mode,
             aliveCount = aliveCount,
+            onPlaneCount = onPlaneCount,
+            dropState = player.dropState,
+            altitudePercent = (player.altitude * 100f).toInt().coerceIn(0, 100),
+            planeProgress = flightPath.progress.coerceIn(0f, 1f),
             kills = player.kills,
             damageDealt = player.damageDealt.toInt(),
             survivalSeconds = matchElapsed.toInt(),
@@ -1113,7 +1252,7 @@ class GameEngine(
             dashCooldownFraction = (player.dashCooldown / 3.2f).coerceIn(0f, 1f),
             zoneTimer = safeZone.timer.toInt().coerceAtLeast(0),
             zoneShrinking = safeZone.shrinking,
-            outsideSafeZone = distZone > safeZone.radius,
+            outsideSafeZone = player.isGrounded && distZone > safeZone.radius,
             currentZone = worldMap.zoneAt(player.x, player.y),
             nearLootLabel = nearbyLootPrompt(),
             killFeed = killFeed.toList(),

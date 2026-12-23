@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AgentSkin
+import com.example.data.EmoteDef
 import com.example.data.GameMode
 import com.example.data.GameSettings
 import com.example.data.GraphicsQuality
@@ -11,6 +12,7 @@ import com.example.data.LeaderboardEntry
 import com.example.data.MatchHistoryRecord
 import com.example.data.MatchResultPayload
 import com.example.data.MissionDef
+import com.example.data.OutfitDef
 import com.example.data.PlayerRepository
 import com.example.data.SettingsRepository
 import com.example.data.UiState
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -36,7 +39,8 @@ class AgentViewModel(
     private val settingsRepository: SettingsRepository,
     val currentUserId: String,
     initialDisplayName: String?,
-    initialEmail: String?
+    initialEmail: String?,
+    val isVerifiedAdmin: Boolean = false
 ) : ViewModel() {
 
     val todayKey: String get() = repository.todayDateKey()
@@ -109,6 +113,25 @@ class AgentViewModel(
                 initialValue = UiState.Loading
             )
 
+    // Admin-only full player directory stream — NEVER subscribes for non-admins
+    val allUsersState: StateFlow<UiState<List<UserProfile>>> =
+        (if (isVerifiedAdmin) repository.observeAllUsersForAdmin() else flowOf(emptyList()))
+            .map<List<UserProfile>, UiState<List<UserProfile>>> { UiState.Success(it) }
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                val root = fsError ?: error
+                Log.w(TAG, "Admin users stream error", root)
+                emit(UiState.Error(root.message ?: "Failed to load players"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = if (isVerifiedAdmin) UiState.Loading else UiState.Success(emptyList())
+            )
+
     init {
         viewModelScope.launch {
             repository.ensureProfileExists(initialDisplayName, initialEmail)
@@ -123,8 +146,16 @@ class AgentViewModel(
     fun updateDisplayName(newName: String) {
         viewModelScope.launch {
             repository.updateDisplayName(newName)
-                .onSuccess { _toastMessage.value = "Callsign updated" }
+                .onSuccess { _toastMessage.value = "Display name updated! (Next change in 7 days)" }
                 .onFailure { _toastMessage.value = it.localizedMessage ?: "Update failed" }
+        }
+    }
+
+    fun updateAvatar(base64Thumbnail: String) {
+        viewModelScope.launch {
+            repository.updateAvatar(base64Thumbnail)
+                .onSuccess { _toastMessage.value = "Profile photo updated!" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Could not save photo" }
         }
     }
 
@@ -137,7 +168,21 @@ class AgentViewModel(
     fun equipSkin(skinId: String) {
         viewModelScope.launch {
             repository.equipSkin(skinId)
-                .onFailure { _toastMessage.value = it.localizedMessage ?: "Could not equip skin" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Could not equip character" }
+        }
+    }
+
+    fun equipOutfit(outfitId: String) {
+        viewModelScope.launch {
+            repository.equipOutfit(outfitId)
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Could not equip outfit" }
+        }
+    }
+
+    fun equipEmote(emoteId: String) {
+        viewModelScope.launch {
+            repository.equipEmote(emoteId)
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Could not equip emote" }
         }
     }
 
@@ -152,7 +197,23 @@ class AgentViewModel(
         viewModelScope.launch {
             repository.purchaseAgentSkin(skin)
                 .onSuccess { _toastMessage.value = "${skin.nameEn} unlocked & equipped!" }
-                .onFailure { _toastMessage.value = it.localizedMessage ?: "Purchase failed" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Not enough Coins" }
+        }
+    }
+
+    fun buyOutfit(outfit: OutfitDef) {
+        viewModelScope.launch {
+            repository.purchaseOutfit(outfit)
+                .onSuccess { _toastMessage.value = "${outfit.nameEn} unlocked & equipped!" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Not enough Gems" }
+        }
+    }
+
+    fun buyEmote(emote: EmoteDef) {
+        viewModelScope.launch {
+            repository.purchaseEmote(emote)
+                .onSuccess { _toastMessage.value = "${emote.nameEn} unlocked & equipped!" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Not enough Gems" }
         }
     }
 
@@ -160,14 +221,16 @@ class AgentViewModel(
         viewModelScope.launch {
             repository.purchaseWeaponSkin(skin)
                 .onSuccess { _toastMessage.value = "${skin.nameEn} unlocked & equipped!" }
-                .onFailure { _toastMessage.value = it.localizedMessage ?: "Purchase failed" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Not enough Coins" }
         }
     }
 
     fun claimMission(mission: MissionDef) {
         viewModelScope.launch {
             repository.claimMission(mission)
-                .onSuccess { _toastMessage.value = "+${mission.rewardCoins} Coins  •  +${mission.rewardXp} XP" }
+                .onSuccess {
+                    _toastMessage.value = "+${mission.rewardCoins} Coins • +${mission.rewardGems} Gems • +${mission.rewardXp} XP"
+                }
                 .onFailure { _toastMessage.value = it.localizedMessage ?: "Could not claim reward" }
         }
     }
@@ -183,6 +246,34 @@ class AgentViewModel(
 
     fun resetSyncStatus() {
         _syncStatus.value = CloudSyncStatus.IDLE
+    }
+
+    // --- Strictly Admin-Only Controls (majedbhuya@gmail.com verified) ---
+    fun adminUpdateUser(
+        targetUid: String,
+        newName: String? = null,
+        coins: Long? = null,
+        gems: Long? = null,
+        rankPoints: Long? = null,
+        level: Long? = null,
+        banned: Boolean? = null,
+        unlockAll: Boolean = false
+    ) {
+        if (!isVerifiedAdmin) return
+        viewModelScope.launch {
+            repository.adminUpdateUser(targetUid, newName, coins, gems, rankPoints, level, banned, unlockAll)
+                .onSuccess { _toastMessage.value = "Player updated by Admin!" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Admin update failed" }
+        }
+    }
+
+    fun adminDeleteUser(targetUid: String) {
+        if (!isVerifiedAdmin) return
+        viewModelScope.launch {
+            repository.adminDeleteUser(targetUid)
+                .onSuccess { _toastMessage.value = "Player account removed." }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Delete failed" }
+        }
     }
 
     // Local settings mutators

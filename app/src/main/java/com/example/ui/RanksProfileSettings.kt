@@ -1,5 +1,8 @@
 package com.example.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,13 +25,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,16 +51,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AvatarHelper
 import com.example.data.GameCatalog
 import com.example.data.GameSettings
 import com.example.data.GraphicsQuality
@@ -73,14 +85,17 @@ import com.example.ui.theme.TacticalBgDeep
 import com.example.ui.theme.TacticalBorder
 import com.example.ui.theme.TacticalOrange
 import com.example.ui.theme.TacticalSurface
+import kotlinx.coroutines.launch
 
 @Composable
 fun RanksTab(
     state: UiState<List<LeaderboardEntry>>,
-    currentUserId: String
+    currentUserId: String,
+    language: AppLanguage = AppLanguage.EN
 ) {
     val strings = LocalStrings.current
-    var sortBy by remember { mutableStateOf(LeaderboardSort.WINS) }
+    val isBn = language == AppLanguage.BN
+    var sortBy by remember { mutableStateOf(LeaderboardSort.RANK) }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
@@ -89,6 +104,7 @@ fun RanksTab(
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
+                LeaderboardSort.RANK to if (isBn) "র‍্যাংক RP" else "RP",
                 LeaderboardSort.WINS to strings.sortWins,
                 LeaderboardSort.KILLS to strings.sortKills,
                 LeaderboardSort.LEVEL to strings.sortLevel
@@ -105,11 +121,7 @@ fun RanksTab(
                         .testTag("rank_sort_${sort.name.lowercase()}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (active) TacticalBgDeep else Color.White
-                        )
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (active) TacticalBgDeep else Color.White)
                     }
                 }
             }
@@ -126,6 +138,7 @@ fun RanksTab(
             is UiState.Success -> {
                 val sorted = remember(state.data, sortBy) {
                     when (sortBy) {
+                        LeaderboardSort.RANK -> state.data.sortedWith(compareByDescending<LeaderboardEntry> { it.rankPoints }.thenByDescending { it.wins })
                         LeaderboardSort.WINS -> state.data.sortedWith(compareByDescending<LeaderboardEntry> { it.wins }.thenByDescending { it.kills })
                         LeaderboardSort.KILLS -> state.data.sortedWith(compareByDescending<LeaderboardEntry> { it.kills }.thenByDescending { it.wins })
                         LeaderboardSort.LEVEL -> state.data.sortedWith(compareByDescending<LeaderboardEntry> { it.level }.thenByDescending { it.wins })
@@ -146,6 +159,7 @@ fun RanksTab(
                     ) {
                         itemsIndexed(sorted, key = { _, e -> e.userId.ifBlank { e.id } }) { index, entry ->
                             val isMe = entry.userId == currentUserId
+                            val tier = GameCatalog.rankTierFor(entry.rankPoints)
                             val medalColor = when (index) {
                                 0 -> RewardGold
                                 1 -> Color(0xFFCBD5E1)
@@ -164,9 +178,7 @@ fun RanksTab(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .background(medalColor.copy(alpha = 0.22f), CircleShape),
+                                        modifier = Modifier.size(32.dp).background(medalColor.copy(alpha = 0.22f), CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
@@ -175,7 +187,14 @@ fun RanksTab(
                                             color = if (index < 3) medalColor else Color.White
                                         )
                                     }
-                                    Spacer(Modifier.width(12.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    PlayerAvatarView(
+                                        avatarData = entry.avatarData,
+                                        fallbackName = entry.displayName,
+                                        sizeDp = 38.dp,
+                                        borderColor = tier.color
+                                    )
+                                    Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             entry.displayName + if (isMe) " (YOU)" else "",
@@ -185,12 +204,14 @@ fun RanksTab(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            "${strings.levelShort} ${entry.level} • ${entry.matchesPlayed} ${strings.statsMatches}",
+                                            "UID: ${entry.shortUid.ifBlank { GameCatalog.shortUidFrom(entry.userId) }} • ${if (isBn) tier.nameBn else tier.nameEn} • ${strings.levelShort} ${entry.level}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                     }
                                     val metricValue = when (sortBy) {
+                                        LeaderboardSort.RANK -> "${entry.rankPoints}"
                                         LeaderboardSort.WINS -> "${entry.wins}"
                                         LeaderboardSort.KILLS -> "${entry.kills}"
                                         LeaderboardSort.LEVEL -> "L${entry.level}"
@@ -199,6 +220,7 @@ fun RanksTab(
                                         metricValue,
                                         style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFontFamily),
                                         color = when (sortBy) {
+                                            LeaderboardSort.RANK -> tier.color
                                             LeaderboardSort.WINS -> RewardGold
                                             LeaderboardSort.KILLS -> TacticalOrange
                                             LeaderboardSort.LEVEL -> DeltaEmerald
@@ -219,11 +241,47 @@ fun ProfileTab(
     profile: UserProfile,
     historyState: UiState<List<MatchHistoryRecord>>,
     isVerifiedAdmin: Boolean,
+    language: AppLanguage = AppLanguage.EN,
+    isOfflineMode: Boolean = false,
     onSaveName: (String) -> Unit,
+    onUpdateAvatar: (String) -> Unit,
+    onOpenAdmin: () -> Unit = {},
+    onToast: (String) -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val strings = LocalStrings.current
+    val isBn = language == AppLanguage.BN
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+
     var nameInput by remember(profile.displayName) { mutableStateOf(profile.displayName) }
+    var isEncodingPhoto by remember { mutableStateOf(false) }
+
+    val cooldownMs = profile.remainingNameCooldownMs()
+    val isNameLocked = cooldownMs > 0L && !isVerifiedAdmin
+    val cooldownDays = (cooldownMs / 86_400_000L).toInt()
+    val cooldownHours = ((cooldownMs % 86_400_000L) / 3_600_000L).toInt()
+
+    // Zero-permission Android Photo Picker (Google Play compliant — no READ_MEDIA_IMAGES!)
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            isEncodingPhoto = true
+            scope.launch {
+                AvatarHelper.encodeGalleryUri(context, uri)
+                    .onSuccess { b64 ->
+                        onUpdateAvatar(b64)
+                    }
+                    .onFailure { err ->
+                        onToast(err.localizedMessage ?: "Failed to load image")
+                    }
+                isEncodingPhoto = false
+            }
+        }
+    }
+
     val (minXp, maxXp) = GameCatalog.xpBoundsForLevel(profile.level.toInt())
     val xpProg = ((profile.xp - minXp).toFloat() / (maxXp - minXp).coerceAtLeast(1L)).coerceIn(0f, 1f)
 
@@ -241,33 +299,113 @@ fun ProfileTab(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column {
-                            Text(strings.profileTitle, style = MaterialTheme.typography.headlineMedium, color = Color.White)
-                            Text(
-                                "${strings.savedAccount}: ${profile.email.ifBlank { "Google Account" }}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        // Gallery-editable profile Avatar
+                        Box(contentAlignment = Alignment.BottomEnd) {
+                            PlayerAvatarView(
+                                avatarData = profile.avatarData,
+                                fallbackName = profile.displayName,
+                                sizeDp = 72.dp,
+                                borderColor = profile.rankTier.color
                             )
-                        }
-                        if (isVerifiedAdmin) {
                             Surface(
-                                color = RewardGold.copy(alpha = 0.22f),
+                                onClick = {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = CircleShape,
+                                color = TacticalOrange,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .border(2.dp, TacticalSurface, CircleShape)
+                                    .testTag("profile_pick_avatar_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isEncodingPhoto) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(
+                                            Icons.Filled.PhotoCamera,
+                                            contentDescription = if (isBn) "গ্যালারি থেকে ছবি নিন" else "Change avatar from gallery",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(profile.displayName, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                                if (isVerifiedAdmin) {
+                                    Surface(
+                                        onClick = onOpenAdmin,
+                                        color = RewardGold.copy(alpha = 0.22f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.border(1.dp, RewardGold, RoundedCornerShape(8.dp))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Filled.AdminPanelSettings, null, tint = RewardGold, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(strings.adminBadge, style = MaterialTheme.typography.labelSmall, color = RewardGold)
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            // Copyable UID chip
+                            Surface(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(profile.displayUid))
+                                    onToast(if (isBn) "UID কপি হয়েছে: ${profile.displayUid}" else "UID copied: ${profile.displayUid}")
+                                },
                                 shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.border(1.dp, RewardGold, RoundedCornerShape(8.dp))
+                                color = TacticalBgDeep,
+                                modifier = Modifier.border(1.dp, ArmorCyan.copy(alpha = 0.55f), RoundedCornerShape(8.dp)).testTag("profile_copy_uid_button")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Filled.AdminPanelSettings, null, tint = RewardGold, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(strings.adminBadge, style = MaterialTheme.typography.labelSmall, color = RewardGold)
+                                    Text(
+                                        "UID: ${profile.displayUid}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                        color = ArmorCyan
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy UID", tint = ArmorCyan, modifier = Modifier.size(13.dp))
                                 }
                             }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = profile.email.ifBlank { "Google Account" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+
+                        RankTierBadge(profile.rankTier, profile.rankPoints, isBn)
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7), contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Filled.PhotoCamera, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isBn) "গ্যালারি থেকে প্রোফাইল ছবি বদলান" else "Change Avatar from Gallery")
                     }
 
                     Spacer(Modifier.height(12.dp))
@@ -292,18 +430,32 @@ fun ProfileTab(
                         OutlinedTextField(
                             value = nameInput,
                             onValueChange = { if (it.length <= 24) nameInput = it },
-                            label = { Text(strings.callsign) },
+                            enabled = !isNameLocked,
+                            label = { Text(if (isBn) "নাম (৭ দিনে ১ বার পরিবর্তন)" else "Display Name (Once every 7 days)") },
                             singleLine = true,
                             modifier = Modifier.weight(1f).testTag("profile_name_input")
                         )
                         Button(
                             onClick = { onSaveName(nameInput) },
-                            enabled = nameInput.trim().length >= 2 && nameInput.trim() != profile.displayName,
+                            enabled = !isNameLocked && nameInput.trim().length >= 2 && nameInput.trim() != profile.displayName,
                             colors = ButtonDefaults.buttonColors(containerColor = TacticalOrange, contentColor = Color.White),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.height(54.dp).testTag("profile_save_button")
                         ) {
                             Icon(Icons.Filled.Save, contentDescription = strings.saveName)
+                        }
+                    }
+
+                    if (isNameLocked) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.Schedule, null, tint = RewardGold, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = if (isBn) "আবার নাম পরিবর্তন করতে পারবেন $cooldownDays দিন $cooldownHours ঘণ্টা পর।"
+                                else "Next name change available in ${cooldownDays}d ${cooldownHours}h.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RewardGold
+                            )
                         }
                     }
                 }
@@ -353,7 +505,7 @@ fun ProfileTab(
                             ) {
                                 Column {
                                     Text(
-                                        "#${rec.rank}  •  ${rec.mode}",
+                                        "#${rec.rank}/20  •  BR RANK",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = if (rec.rank == 1L) RewardGold else Color.White
                                     )
@@ -363,7 +515,13 @@ fun ProfileTab(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Text("+${rec.coinsEarned}c", style = MaterialTheme.typography.labelMedium, color = RewardGold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${if (rec.rpDelta >= 0) "+" else ""}${rec.rpDelta} RP", style = MaterialTheme.typography.labelMedium, color = if (rec.rpDelta >= 0) DeltaEmerald else DangerCrimson)
+                                    Text("+${rec.coinsEarned}c", style = MaterialTheme.typography.labelMedium, color = RewardGold)
+                                    if (rec.gemsEarned > 0L) {
+                                        Text("+${rec.gemsEarned}g", style = MaterialTheme.typography.labelMedium, color = GemsCyan)
+                                    }
+                                }
                             }
                         }
                     }
@@ -371,16 +529,18 @@ fun ProfileTab(
             }
         }
 
-        item {
-            Spacer(Modifier.height(4.dp))
-            OutlinedButton(
-                onClick = onSignOut,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("sign_out_button")
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, null, tint = DangerCrimson)
-                Spacer(Modifier.width(8.dp))
-                Text(strings.signOut, color = DangerCrimson, style = MaterialTheme.typography.labelLarge)
+        if (!isOfflineMode) {
+            item {
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = onSignOut,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("sign_out_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, null, tint = DangerCrimson)
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.signOut, color = DangerCrimson, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }

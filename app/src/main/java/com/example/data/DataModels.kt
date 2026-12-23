@@ -20,16 +20,24 @@ data class UserProfile(
     val userId: String = "",
     val displayName: String = "Agent 71",
     val email: String = "",
+    val shortUid: String = "",
+    val avatarData: String = "",
     val level: Long = 1L,
     val xp: Long = 0L,
     val coins: Long = 300L,
+    val gems: Long = 50L,
+    val rankPoints: Long = 1000L,
     val wins: Long = 0L,
     val kills: Long = 0L,
     val matchesPlayed: Long = 0L,
     val totalDamage: Long = 0L,
     val selectedSkin: String = GameCatalog.DEFAULT_SKIN_ID,
+    val selectedOutfit: String = GameCatalog.DEFAULT_OUTFIT_ID,
+    val selectedEmote: String = GameCatalog.DEFAULT_EMOTE_ID,
     val selectedWeaponSkin: String = GameCatalog.DEFAULT_WEAPON_SKIN_ID,
     val unlockedSkins: List<String> = listOf(GameCatalog.DEFAULT_SKIN_ID),
+    val unlockedOutfits: List<String> = listOf(GameCatalog.DEFAULT_OUTFIT_ID),
+    val unlockedEmotes: List<String> = listOf(GameCatalog.DEFAULT_EMOTE_ID),
     val unlockedWeaponSkins: List<String> = listOf(GameCatalog.DEFAULT_WEAPON_SKIN_ID),
     val preferredMode: String = GameMode.SOLO.name,
     val claimedMissions: List<String> = emptyList(),
@@ -39,9 +47,26 @@ data class UserProfile(
     val dailyDamage: Long = 0L,
     val dailyWins: Long = 0L,
     val dailyTopTen: Long = 0L,
+    val banned: Boolean = false,
+    val lastNameChangeAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val displayUid: String
+        get() = shortUid.ifBlank {
+            val base = userId.ifBlank { id }
+            if (base.isBlank()) "71000001" else GameCatalog.shortUidFrom(base)
+        }
+
+    val rankTier: RankTier get() = GameCatalog.rankTierFor(rankPoints)
+
+    fun remainingNameCooldownMs(nowMs: Long = System.currentTimeMillis()): Long {
+        val lastMs = lastNameChangeAt?.toDate()?.time ?: return 0L
+        if (lastMs <= 0L) return 0L
+        val elapsed = nowMs - lastMs
+        return (GameCatalog.NAME_CHANGE_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+    }
+
     fun missionProgress(def: MissionDef, todayKey: String): Int {
         val isToday = dailyDateKey == todayKey
         return when (def.metric) {
@@ -65,11 +90,13 @@ data class UserProfile(
 data class MatchHistoryRecord(
     @DocumentId val id: String = "",
     val mode: String = GameMode.SOLO.name,
-    val rank: Long = 50L,
+    val rank: Long = 20L,
     val kills: Long = 0L,
     val damage: Long = 0L,
     val survivalSeconds: Long = 0L,
     val coinsEarned: Long = 0L,
+    val gemsEarned: Long = 0L,
+    val rpDelta: Long = 0L,
     val xpEarned: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -80,7 +107,10 @@ data class LeaderboardEntry(
     @DocumentId val id: String = "",
     val userId: String = "",
     val displayName: String = "Agent 71",
+    val shortUid: String = "",
+    val avatarData: String = "",
     val level: Long = 1L,
+    val rankPoints: Long = 1000L,
     val wins: Long = 0L,
     val kills: Long = 0L,
     val matchesPlayed: Long = 0L,
@@ -93,7 +123,7 @@ data class LeaderboardEntry(
 )
 
 enum class LeaderboardSort {
-    WINS, KILLS, LEVEL
+    RANK, WINS, KILLS, LEVEL
 }
 
 data class GameSettings(

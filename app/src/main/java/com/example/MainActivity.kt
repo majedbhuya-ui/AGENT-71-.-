@@ -98,8 +98,8 @@ private fun Agent71AppRoot() {
             if (isFirebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
         )
     }
-    var inOfflineBattle by remember { mutableStateOf(false) }
-    var offlineMatchNonce by remember { mutableStateOf(0) }
+    var inOfflineLobby by remember { mutableStateOf(false) }
+    val localProfileStore = remember(context) { com.example.data.LocalProfileStore(context.applicationContext) }
     val credentialManager = remember(context) {
         runCatching { CredentialManager.create(context) }.getOrNull()
     }
@@ -130,21 +130,13 @@ private fun Agent71AppRoot() {
 
     CompositionLocalProvider(LocalStrings provides stringsFor(preAuthLanguage)) {
         val user = currentUser
-        if (inOfflineBattle) {
-            key(offlineMatchNonce) {
-                GameScreen(
-                    mode = GameMode.SOLO,
-                    playerName = "AGENT 71",
-                    playerSkinId = GameCatalog.DEFAULT_SKIN_ID,
-                    playerWeaponSkinId = GameCatalog.DEFAULT_WEAPON_SKIN_ID,
-                    settings = preAuthSettings,
-                    soundEngine = soundEngine,
-                    syncStatus = CloudSyncStatus.IDLE,
-                    onMatchFinished = { /* Offline practice match */ },
-                    onExitToLobby = { inOfflineBattle = false },
-                    onPlayAgain = { offlineMatchNonce++ }
-                )
-            }
+        if (!isFirebaseReady && inOfflineLobby) {
+            com.example.ui.OfflineMainMenuScreen(
+                localStore = localProfileStore,
+                settingsRepo = settingsRepo,
+                settings = preAuthSettings,
+                soundEngine = soundEngine
+            )
         } else if (user == null || !isFirebaseReady) {
             AuthScreen(
                 currentLanguage = preAuthLanguage,
@@ -158,12 +150,13 @@ private fun Agent71AppRoot() {
                     currentUser = if (isFirebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
                 },
                 onPlayOffline = {
-                    offlineMatchNonce++
-                    inOfflineBattle = true
+                    inOfflineLobby = true
                 }
             )
         } else {
             val uid = user.uid
+            val isVerifiedAdmin = user.isEmailVerified &&
+                user.email.equals(GameCatalog.ADMIN_EMAIL, ignoreCase = true)
             key(uid) {
                 val vm: AgentViewModel = viewModel(
                     key = uid,
@@ -177,7 +170,8 @@ private fun Agent71AppRoot() {
                                 settingsRepository = SettingsRepository(app),
                                 currentUserId = uid,
                                 initialDisplayName = user.displayName,
-                                initialEmail = user.email
+                                initialEmail = user.email,
+                                isVerifiedAdmin = isVerifiedAdmin
                             )
                         }
                     }
